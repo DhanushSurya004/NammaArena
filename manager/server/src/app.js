@@ -6,6 +6,7 @@ import authRoutes from './modules/auth/auth.routes.js'
 import tournamentRoutes from './modules/tournaments/tournament.routes.js'
 import entryRoutes from './modules/entries/entry.routes.js'
 import matchRoutes from './modules/matches/match.routes.js'
+import { connectDatabase } from './config/db.js'
 
 const app = express()
 
@@ -20,6 +21,17 @@ app.use('/api/auth', rateLimit({
   legacyHeaders: false,
   message: { message: 'Too many authentication attempts. Try again in a few minutes.' },
 }))
+
+// Vercel runs the exported Express app without server.js, so connect lazily
+// and reuse one connection promise across requests in each warm function.
+app.use(async (_req, _res, next) => {
+  try {
+    await connectDatabase()
+    next()
+  } catch (error) {
+    next(error)
+  }
+})
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', app: 'NammaArena API' }))
 app.use('/api/auth', authRoutes)
