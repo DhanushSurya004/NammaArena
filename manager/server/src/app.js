@@ -1,0 +1,35 @@
+import express from 'express'
+import cors from 'cors'
+import helmet from 'helmet'
+import { rateLimit } from 'express-rate-limit'
+import authRoutes from './modules/auth/auth.routes.js'
+import tournamentRoutes from './modules/tournaments/tournament.routes.js'
+import entryRoutes from './modules/entries/entry.routes.js'
+import matchRoutes from './modules/matches/match.routes.js'
+
+const app = express()
+
+app.disable('x-powered-by')
+app.use(helmet())
+app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }))
+app.use(express.json({ limit: '20kb' }))
+app.use('/api/auth', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many authentication attempts. Try again in a few minutes.' },
+}))
+
+app.get('/api/health', (_req, res) => res.json({ status: 'ok', app: 'NammaArena API' }))
+app.use('/api/auth', authRoutes)
+app.use('/api/tournaments', tournamentRoutes)
+app.use('/api/entries', entryRoutes)
+app.use('/api/matches', matchRoutes)
+app.use((req, res) => res.status(404).json({ message: 'API route not found.' }))
+app.use((error, _req, res, _next) => {
+  console.error(error)
+  res.status(500).json({ message: 'Something went wrong on the server.' })
+})
+
+export default app

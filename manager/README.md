@@ -1,16 +1,76 @@
-# React + Vite
+# NammaArena
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+NammaArena is a tournament manager for sports and esports, with account roles, tournament setup, team/player registration, fixtures, and live match scoring.
 
-Currently, two official plugins are available:
+## Local setup
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Requirements: Node.js 20.19+ or 22.12+, npm, and a running MongoDB instance.
 
-## React Compiler
+1. Install the frontend dependencies from this folder:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+   ```powershell
+   npm install
+   ```
 
-## Expanding the Oxlint configuration
+2. Install the API dependencies:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+   ```powershell
+   npm --prefix server install
+   ```
+
+3. Copy `server/.env.example` to `server/.env`. Keep the local MongoDB URL, replace `JWT_SECRET` with a private random string of at least 32 characters, and set a private `ORGANIZER_SIGNUP_CODE`. The code is required to register an organizer, so people cannot promote themselves by simply choosing that role.
+
+4. Open two terminals in this folder and run:
+
+   ```powershell
+   npm run dev:api
+   ```
+
+   ```powershell
+   npm run dev
+   ```
+
+   Open the Vite URL shown in the second terminal. Vite forwards `/api` requests to the local API.
+
+## Authentication API
+
+- `POST /api/auth/register` — create an organizer or captain account.
+- `POST /api/auth/login` — verify credentials and return a JWT.
+- `GET /api/auth/me` — return the current user; requires `Authorization: Bearer <token>`.
+- `GET /api/auth/organizer-check` — example role-protected endpoint; organizer JWT required.
+- `GET /api/health` — API availability check.
+- `POST /api/tournaments` — organizer-only tournament creation. The API validates dates, game, format, score fields, and points settings.
+- `GET /api/tournaments/mine` — list tournaments owned by the signed-in organizer.
+- `GET /api/tournaments/open` — public list of tournaments accepting registrations.
+- `GET /api/tournaments/public` — public browse list for spectators and players.
+- `PATCH /api/tournaments/:id/registration-status` — organizer opens or closes registration.
+- `POST /api/tournaments/:id/entries` — captain submits a team or solo-player entry.
+- `GET /api/entries/mine` — captain lists their registrations and review statuses.
+- `GET /api/entries/tournament/:id` — tournament owner reviews entries.
+- `PATCH /api/entries/:entryId/review` — tournament owner approves or rejects a pending entry.
+- `POST /api/tournaments/:id/fixtures/generate` — organizer builds league rounds or a knockout first round; odd entry counts receive byes.
+- `GET /api/tournaments/:id/matches` — public fixtures and match statuses.
+- `GET /api/matches/:id` — public match score and event timeline.
+- `POST /api/matches/:id/score-events` — organizer adds a configured score update or a cricket ball event.
+- `PATCH /api/matches/:id/result` — organizer records a winner or league draw.
+- `GET /api/tournaments/:id/standings` — league points table.
+- `GET /api/tournaments/:id/bracket` — knockout rounds and bye advances.
+
+Passwords are hashed with bcrypt before saving. Registration, login, and tournament bodies are validated by the API. Protected routes load the current user from MongoDB, and role checks happen on the server. Organizers can use a preset sport/game or enter a custom one and define its score fields without changing code.
+
+Match score changes are sent to Socket.io room `match:<matchId>` as `match:update`. Cricket delivery events retain batter, bowler, runs, extras, wicket, innings, and over/ball sequence.
+
+## Manual verification
+
+1. Register a captain with a valid name, email, and password of at least 8 characters.
+2. Confirm you land on the signed-in screen with your saved role.
+3. Sign out, then sign back in with the same credentials.
+4. Try a short password and a duplicate email; both should show a useful error.
+5. Register an organizer with the `ORGANIZER_SIGNUP_CODE` set in `server/.env`.
+6. Open `http://localhost:5000/api/health` to check the API and MongoDB-backed server are running.
+7. The organizer-only endpoint should return `403` for a captain token and `200` for an organizer token.
+8. Sign in as an organizer, choose **Create tournament**, and enter a name, sport/game, dates, venue, and scoring rules. The saved tournament should appear in **Your tournaments** with draft status.
+9. Open registration on that tournament. Sign in with a captain account and submit a team or solo entry. The organizer can open **Review entries** and approve or reject it.
+10. Close registration, review all pending requests, and choose **Generate fixtures**. League rounds should show a bye for an odd entry count; knockout fixtures should auto-advance byes.
+11. Open a match and submit score updates. For Cricket, add a delivery with batter, bowler, runs, extras, and optional wicket. Open the same public match URL in another browser tab to see live score updates.
+12. Try an end date before the start date, a team with no members, or a duplicate registration; the page/API should reject invalid data.
