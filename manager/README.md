@@ -32,6 +32,26 @@ Requirements: Node.js 20.19+ or 22.12+, npm, and a running MongoDB instance.
 
    Open the Vite URL shown in the second terminal. Vite forwards `/api` requests to the local API.
 
+## Deploy to Vercel
+
+Deploy the frontend and API as two Vercel projects from this same GitHub repository. This keeps the Vite site and Express API independently configurable.
+
+1. Create a MongoDB Atlas cluster and database user. In Atlas Network Access, allow connections from Vercel (for a beginner setup, `0.0.0.0/0` permits connections from any IP; use a strong database password). Copy the Atlas connection string and replace its password and database name.
+2. In Vercel, import `DhanushSurya004/NammaArena` twice.
+3. Frontend project: set **Root Directory** to `manager`, Framework Preset to **Vite**, Build Command to `npm run build`, and Output Directory to `dist`. Add `VITE_API_URL` with the full API project URL, for example `https://nammaarena-api.vercel.app` (no trailing slash).
+4. API project: set **Root Directory** to `manager/server`. Vercel detects the Express app exported by `src/app.js`. Add these environment variables for Production (and Preview if needed):
+   - `MONGODB_URI` — your MongoDB Atlas connection string.
+   - `JWT_SECRET` — a private random string with at least 32 characters.
+   - `JWT_EXPIRES_IN` — `1d`.
+   - `CLIENT_ORIGIN` — the exact frontend URL, such as `https://nammaarena.vercel.app`.
+   - `ORGANIZER_SIGNUP_CODE` — a private invite code that you will use to create organizer accounts.
+5. Deploy the API first, copy its URL into `VITE_API_URL` in the frontend project, then deploy the frontend. If you change an environment variable later, redeploy that project.
+6. Open the frontend URL and try account registration, sign-in, and the public tournament pages. For organizer signup, use the `ORGANIZER_SIGNUP_CODE` you configured.
+
+The deployed match page refreshes score data every three seconds so viewers see score changes without manual reload. Local development keeps the Socket.IO live connection. This Vercel setup does not run the persistent Socket.IO server from `server/src/server.js`; use a persistent Node host for Socket.IO fan-out if you later need instant push updates across Vercel instances.
+
+Never put MongoDB credentials, JWT secrets, or the organizer invite code in `VITE_*` variables; Vite exposes those values to everyone who visits the site.
+
 ## Authentication API
 
 - `POST /api/auth/register` — create an organizer or captain account.

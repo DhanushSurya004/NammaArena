@@ -465,6 +465,9 @@ function TournamentMatchesPage({ tournamentId, canScore = false, onBack }) {
   }, [tournamentId])
 
   useEffect(() => {
+    // Vercel serves HTTP API calls as separate Functions. Keep local Socket.IO
+    // for development and refresh the public match snapshot while deployed.
+    if (import.meta.env.VITE_API_URL) return undefined
     const socket = io({ path: '/socket.io' })
     socket.on('connect', () => {
       if (selectedMatchId) socket.emit('match:join', selectedMatchId)
@@ -482,10 +485,12 @@ function TournamentMatchesPage({ tournamentId, canScore = false, onBack }) {
   useEffect(() => {
     if (!selectedMatchId) return undefined
     let active = true
-    apiRequest(`/matches/${selectedMatchId}`).then(({ match }) => {
+    const loadMatch = () => apiRequest(`/matches/${selectedMatchId}`).then(({ match }) => {
       if (active) setMatches((current) => current.map((item) => item.id === match.id ? match : item))
     }).catch((requestError) => { if (active) setError(requestError.message) })
-    return () => { active = false }
+    loadMatch()
+    const refreshTimer = import.meta.env.VITE_API_URL ? window.setInterval(loadMatch, 3000) : null
+    return () => { active = false; if (refreshTimer) window.clearInterval(refreshTimer) }
   }, [selectedMatchId])
 
   async function refreshAfterResult() {

@@ -1,4 +1,5 @@
 const SESSION_KEY = 'nammaarena-session'
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
 export function getSession() {
   try {
@@ -21,7 +22,7 @@ export async function apiRequest(path, options = {}) {
   const session = getSession()
   let response
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${API_BASE_URL}/api${path}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',
