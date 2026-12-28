@@ -208,11 +208,6 @@ router.get('/me', requireAuth, (req, res) => {
 
 router.post('/enable-organizer', requireAuth, async (req, res, next) => {
   try {
-    const body = z.object({ inviteCode: z.string().trim().min(1).max(128) }).strict().safeParse(req.body)
-    if (!body.success) return res.status(400).json({ message: 'Enter a valid organizer invite code.' })
-    if (!process.env.ORGANIZER_SIGNUP_CODE) return res.status(503).json({ message: 'Organizer access is not configured yet.' })
-    if (body.data.inviteCode !== process.env.ORGANIZER_SIGNUP_CODE) return res.status(403).json({ message: 'That organizer invite code is not valid.' })
-
     const user = await User.findByIdAndUpdate(req.user.id, { $addToSet: { roles: 'organizer' } }, { new: true }).select('_id name email roles +role')
     if (!user) return res.status(401).json({ message: 'This account no longer exists. Sign in again.' })
     return res.json({ user: publicUser(user) })

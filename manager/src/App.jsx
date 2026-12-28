@@ -674,18 +674,15 @@ function PlayerWorkspace({ user, signOut, onSwitchMode }) {
 
 function ModeChooser({ user, onChoose }) {
   const organizerEnabled = (user.roles || (user.role ? [user.role] : [])).includes('organizer')
-  const [inviteCode, setInviteCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function enableOrganizer(event) {
-    event.preventDefault()
+  async function enableOrganizer() {
     setError('')
     setBusy(true)
     try {
       const result = await apiRequest('/auth/enable-organizer', {
         method: 'POST',
-        body: JSON.stringify({ inviteCode }),
       })
       onChoose('organizer', result.user)
     } catch (requestError) {
@@ -703,9 +700,10 @@ function ModeChooser({ user, onChoose }) {
         <button className="mode-card" onClick={() => onChoose('captain')}>
           <span className="mode-card-icon">🏆</span><span className="mode-card-label">PLAYER MODE</span><strong>Join a tournament</strong><span className="mode-card-copy">Find open tournaments, register your team or play solo, and follow your matches.</span><span className="mode-card-link">Continue as player <b>↗</b></span>
         </button>
-        <section className={`mode-card organizer-mode-card ${organizerEnabled ? '' : 'mode-card-locked'}`}>
+        <section className="mode-card organizer-mode-card">
           <span className="mode-card-icon">⚡</span><span className="mode-card-label">ORGANIZER MODE</span><strong>Run a tournament</strong><span className="mode-card-copy">Create events, review registrations, build fixtures, and update live scores.</span>
-          {organizerEnabled ? <button className="mode-card-link mode-card-action" onClick={() => onChoose('organizer')}>Continue as organizer <b>↗</b></button> : <form className="organizer-unlock-form" onSubmit={enableOrganizer}><label className="field-label">Organizer invite code<input autoComplete="off" value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} placeholder="Enter your invite code" /></label>{error && <p className="form-error" role="alert">{error}</p>}<button className="secondary-button" type="submit" disabled={busy || !inviteCode.trim()}>{busy ? 'Checking…' : 'Unlock organizer mode'} <span>↗</span></button></form>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="mode-card-link mode-card-action" onClick={() => organizerEnabled ? onChoose('organizer') : enableOrganizer()} disabled={busy}>{busy ? 'Enabling organizer mode…' : organizerEnabled ? 'Continue as organizer' : 'Choose organizer mode'} <b>↗</b></button>
         </section>
       </div>
     </div>

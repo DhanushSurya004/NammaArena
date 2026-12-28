@@ -18,7 +18,7 @@ Requirements: Node.js 20.19+ or 22.12+, npm, and a running MongoDB instance.
    npm --prefix server install
    ```
 
-3. Copy `server/.env.example` to `server/.env`. Keep the local MongoDB URL, replace `JWT_SECRET` with a private random string of at least 32 characters, and set a private `ORGANIZER_SIGNUP_CODE`. The code is required to register an organizer, so people cannot promote themselves by simply choosing that role.
+3. Copy `server/.env.example` to `server/.env`. Keep the local MongoDB URL and replace `JWT_SECRET` with a private random string of at least 32 characters.
 
 4. Open two terminals in this folder and run:
 
@@ -44,26 +44,26 @@ Deploy the frontend and API as two Vercel projects from this same GitHub reposit
    - `JWT_SECRET` — a private random string with at least 32 characters.
    - `JWT_EXPIRES_IN` — `30d` so users stay signed in on this device between visits.
    - `CLIENT_ORIGIN` — the exact frontend URL, such as `https://nammaarena.vercel.app`.
-   - `ORGANIZER_SIGNUP_CODE` — a private invite code that you will use to create organizer accounts.
    - `RESEND_API_KEY` — the Resend API key used to send signup verification and tournament emails.
    - `EMAIL_FROM` — a sender address on a domain verified in Resend, for example `NammaArena <hello@your-domain.com>`.
    - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` — Meta WhatsApp Cloud API credentials. Leave unset to skip WhatsApp delivery while email notifications still work.
    - `WHATSAPP_API_VERSION` — a supported Graph API version, such as `v23.0`.
    - `WHATSAPP_APPROVAL_TEMPLATE` and `WHATSAPP_FIXTURES_TEMPLATE` — approved `en_US` WhatsApp template names. Their body variables must be `{{1}} entry name, {{2}} tournament name, {{3}} status` for review; and `{{1}} tournament name, {{2}} fixture URL` for fixtures.
 5. Deploy the API first, copy its URL into `VITE_API_URL` in the frontend project, then deploy the frontend. If you change an environment variable later, redeploy that project.
-6. Open the frontend URL and try account registration, sign-in, and the public tournament pages. For organizer signup, use the `ORGANIZER_SIGNUP_CODE` you configured.
+6. Open the frontend URL and try account registration, sign-in, and the public tournament pages. After signing in, choose player or organizer mode. Any signed-in account can use either mode.
 
 The deployed match page refreshes score data every three seconds so viewers see score changes without manual reload. Local development keeps the Socket.IO live connection. This Vercel setup does not run the persistent Socket.IO server from `server/src/server.js`; use a persistent Node host for Socket.IO fan-out if you later need instant push updates across Vercel instances.
 
-Never put MongoDB credentials, JWT secrets, or the organizer invite code in `VITE_*` variables; Vite exposes those values to everyone who visits the site.
+Never put MongoDB credentials or JWT secrets in `VITE_*` variables; Vite exposes those values to everyone who visits the site.
 
 ## Authentication API
 
-- `POST /api/auth/register` — create an organizer or captain account.
+- `POST /api/auth/register` — create an account with player access.
 - `POST /api/auth/login` — verify credentials and return a JWT.
 - `POST /api/auth/verify-email` — verify a 6-digit signup code and return a JWT.
 - `POST /api/auth/resend-verification` — send another signup code.
 - `GET /api/auth/me` — return the current user; requires `Authorization: Bearer <token>`.
+- `POST /api/auth/enable-organizer` — enable organizer mode for the signed-in account.
 - `GET /api/auth/organizer-check` — example role-protected endpoint; organizer JWT required.
 - `GET /api/health` — API availability check.
 - `POST /api/tournaments` — organizer-only tournament creation. The API validates dates, game, format, score fields, and points settings.
@@ -93,7 +93,7 @@ Match score changes are sent to Socket.io room `match:<matchId>` as `match:updat
 2. Confirm you land on the signed-in screen with your saved role.
 3. Sign out, then sign back in with the same credentials.
 4. Try a short password and a duplicate email; both should show a useful error.
-5. Register an organizer with the `ORGANIZER_SIGNUP_CODE` set in `server/.env`.
+5. Sign in and choose organizer mode; the account should be able to create and manage its own tournaments.
 6. Open `http://localhost:5000/api/health` to check the API and MongoDB-backed server are running.
 7. The organizer-only endpoint should return `403` for a captain token and `200` for an organizer token.
 8. Sign in as an organizer, choose **Create tournament**, and enter a name, sport/game, dates, venue, and scoring rules. The saved tournament should appear in **Your tournaments** with draft status.
