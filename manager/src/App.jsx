@@ -412,6 +412,7 @@ function EntryReview({ tournament, onBack }) {
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [busyId, setBusyId] = useState('')
 
   useEffect(() => {
@@ -421,6 +422,7 @@ function EntryReview({ tournament, onBack }) {
   async function review(entry, status) {
     setBusyId(entry.id)
     setError('')
+    setNotice('')
     try {
       const result = await apiRequest(`/entries/${entry.id}/review`, { method: 'PATCH', body: JSON.stringify({ status }) })
       setEntries((current) => current.map((item) => item.id === entry.id ? result.entry : item))
@@ -431,7 +433,22 @@ function EntryReview({ tournament, onBack }) {
     }
   }
 
-  return <section className="review-panel"><button className="back-link" type="button" onClick={onBack}>← Back to tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> REGISTRATION REVIEW</span><h1>{tournament.name}</h1><p>Review team and solo player requests for {tournament.gameName}.</p></div><span className={`status-tag ${tournament.status}`}>{tournament.status.replace('_', ' ')}</span></div>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading entries…</div> : entries.length ? <div className="entry-list">{entries.map((entry) => <article className="entry-card" key={entry.id}><div className="entry-main"><span className="entry-avatar">{entry.name.slice(0, 1).toUpperCase()}</span><div><h2>{entry.name}</h2><p>{entry.entryType === 'team' ? 'Team' : 'Solo player'} · submitted by {entry.captain?.name || 'Player'}{entry.captain?.email ? ` (${entry.captain.email})` : ''}</p>{entry.members.length > 0 && <small>Members: {entry.members.join(', ')}</small>}</div></div><div className="entry-review-actions"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{entry.status === 'pending' && <><button className="approve-button" disabled={busyId === entry.id} onClick={() => review(entry, 'approved')}>Approve</button><button className="reject-button" disabled={busyId === entry.id} onClick={() => review(entry, 'rejected')}>Reject</button></>}</div></article>)}</div> : <div className="empty-state entry-empty"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO REQUESTS YET</span><h2>Waiting for players</h2><p>New team and solo player registrations will show up here for review.</p></div>}</section>
+  async function resendNotification(entry) {
+    setBusyId(entry.id)
+    setError('')
+    setNotice('')
+    try {
+      const result = await apiRequest(`/entries/${entry.id}/resend-notification`, { method: 'POST' })
+      const sentChannels = (result.notifications || []).filter((item) => item.status === 'sent').map((item) => item.channel)
+      setNotice(`Notification sent by ${sentChannels.join(' and ')} to ${entry.captain?.name || 'the captain'}.`)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  return <section className="review-panel"><button className="back-link" type="button" onClick={onBack}>← Back to tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> REGISTRATION REVIEW</span><h1>{tournament.name}</h1><p>Review team and solo player requests for {tournament.gameName}.</p></div><span className={`status-tag ${tournament.status}`}>{tournament.status.replace('_', ' ')}</span></div>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{notice && <p className="form-success" role="status">{notice}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading entries…</div> : entries.length ? <div className="entry-list">{entries.map((entry) => <article className="entry-card" key={entry.id}><div className="entry-main"><span className="entry-avatar">{entry.name.slice(0, 1).toUpperCase()}</span><div><h2>{entry.name}</h2><p>{entry.entryType === 'team' ? 'Team' : 'Solo player'} · submitted by {entry.captain?.name || 'Player'}{entry.captain?.email ? ` (${entry.captain.email})` : ''}</p>{entry.members.length > 0 && <small>Members: {entry.members.join(', ')}</small>}</div></div><div className="entry-review-actions"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{entry.status === 'pending' ? <><button className="approve-button" disabled={busyId === entry.id} onClick={() => review(entry, 'approved')}>Approve</button><button className="reject-button" disabled={busyId === entry.id} onClick={() => review(entry, 'rejected')}>Reject</button></> : <button className="secondary-button" disabled={busyId === entry.id} onClick={() => resendNotification(entry)}>{busyId === entry.id ? 'Sending…' : 'Resend notification'}</button>}</div></article>)}</div> : <div className="empty-state entry-empty"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO REQUESTS YET</span><h2>Waiting for players</h2><p>New team and solo player registrations will show up here for review.</p></div>}</section>
 }
 
 function PlayerEntryForm({ tournament, onCancel, onSubmit, busy, error }) {

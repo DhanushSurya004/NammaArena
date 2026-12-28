@@ -26,6 +26,44 @@ function safeEntry(entry) {
   }
 }
 
+async function sendReviewNotifications(entry) {
+  const approved = entry.status === 'approved'
+  const title = approved ? 'Your tournament entry is approved' : 'Your tournament entry was not approved'
+  const paragraph = approved
+    ? `Your entry “${entry.name}” for ${entry.tournamentId?.name || 'the tournament'} has been approved.`
+    : `Your entry “${entry.name}” for ${entry.tournamentId?.name || 'the tournament'} was not approved.`
+  const tasks = []
+
+  if (entry.captainId?.email) {
+    tasks.push(sendEmail({
+      to: entry.captainId.email,
+      subject: `${title}: ${entry.tournamentId?.name || 'NammaArena'}`,
+      text: paragraph,
+      html: emailHtml(title, [paragraph]),
+    }).then(() => ({ channel: 'email', status: 'sent' })).catch((error) => {
+      console.error('Entry review email failed:', error.message)
+      return { channel: 'email', status: 'failed', message: error.message }
+    }))
+  } else {
+    tasks.push(Promise.resolve({ channel: 'email', status: 'skipped', message: 'Captain email is unavailable.' }))
+  }
+
+  if (entry.captainId?.whatsappOptIn && entry.captainId?.phone) {
+    tasks.push(sendWhatsAppTemplate({
+      to: entry.captainId.phone,
+      templateName: process.env.WHATSAPP_APPROVAL_TEMPLATE,
+      parameters: [entry.name, entry.tournamentId?.name || 'the tournament', entry.status],
+    }).then((result) => ({ channel: 'whatsapp', status: result?.skipped ? 'skipped' : 'sent' })).catch((error) => {
+      console.error('Entry review WhatsApp failed:', error.message)
+      return { channel: 'whatsapp', status: 'failed', message: error.message }
+    }))
+  } else {
+    tasks.push(Promise.resolve({ channel: 'whatsapp', status: 'skipped', message: 'No opted-in WhatsApp number is available.' }))
+  }
+
+  return Promise.all(tasks)
+}
+
 router.get('/mine', requireAuth, requireRole('captain'), async (req, res, next) => {
   try {
     const entries = await Entry.find({ captainId: req.user.id })
@@ -73,29 +111,33 @@ router.patch('/:entryId/review', requireAuth, requireRole('organizer'), async (r
     if (body.data.status === 'rejected') {
       await Tournament.updateOne({ _id: entry.tournamentId.id, reservedEntries: { $gt: 0 } }, { $inc: { reservedEntries: -1 } })
     }
-    const notifications = []
-    if (reviewed.captainId?.email) {
-      const approved = body.data.status === 'approved'
-      const title = approved ? 'Your tournament entry is approved' : 'Your tournament entry was not approved'
-      const paragraph = approved
-        ? `Your entry “${reviewed.name}” for ${reviewed.tournamentId?.name || 'the tournament'} has been approved.`
-        : `Your entry “${reviewed.name}” for ${reviewed.tournamentId?.name || 'the tournament'} was not approved.`
-      notifications.push(sendEmail({
-        to: reviewed.captainId.email,
-        subject: `${title}: ${reviewed.tournamentId?.name || 'NammaArena'}`,
-        text: paragraph,
-        html: emailHtml(title, [paragraph]),
-      }).catch((emailError) => console.error('Entry review email failed:', emailError.message)))
+    const notifications = await sendReviewNotifications(reviewed)
+    return res.json({ entry: safeEntry(reviewed), notifications })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+router.post('/:entryId/resend-notification', requireAuth, requireRole('organizer'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.entryId)) return res.status(400).json({ message: 'Entry ID is invalid.' })
+    const entry = await Entry.findById(req.params.entryId)
+      .populate('captainId', 'name email phone whatsappOptIn')
+      .populate('tournamentId', 'organizerId name gameName')
+    if (!entry || String(entry.tournamentId?.organizerId) !== req.user.id) {
+      return res.status(404).json({ message: 'Entry not found.' })
     }
-    if (reviewed.captainId?.whatsappOptIn && reviewed.captainId?.phone) {
-      notifications.push(sendWhatsAppTemplate({
-        to: reviewed.captainId.phone,
-        templateName: process.env.WHATSAPP_APPROVAL_TEMPLATE,
-        parameters: [reviewed.name, reviewed.tournamentId?.name || 'the tournament', body.data.status],
-      }).catch((messageError) => console.error('Entry review WhatsApp failed:', messageError.message)))
+    if (entry.status === 'pending') return res.status(409).json({ message: 'Review this entry before sending its decision notification.' })
+
+    const notifications = await sendReviewNotifications(entry)
+    if (!notifications.some((notification) => notification.status === 'sent')) {
+      const emailIssue = notifications.find((notification) => notification.channel === 'email' && notification.status === 'failed')
+      return res.status(503).json({
+        message: emailIssue?.message || 'No notification was sent. The captain needs an email address or an opted-in WhatsApp number with messaging configured.',
+        notifications,
+      })
     }
-    await Promise.all(notifications)
-    return res.json({ entry: safeEntry(reviewed) })
+    return res.json({ notifications })
   } catch (error) {
     return next(error)
   }
