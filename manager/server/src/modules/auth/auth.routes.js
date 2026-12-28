@@ -16,8 +16,6 @@ const registerSchema = z.object({
   whatsappOptIn: z.boolean().default(false),
   password: z.string().min(8, 'Password must be at least 8 characters.').max(72, 'Password is too long.')
     .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password cannot exceed 72 bytes.'),
-  role: z.enum(['organizer', 'captain']).default('captain'),
-  inviteCode: z.string().max(128).optional(),
 }).strict().superRefine((data, context) => {
   if (data.whatsappOptIn && !data.phone) {
     context.addIssue({ code: 'custom', path: ['phone'], message: 'Add your phone number to receive WhatsApp updates.' })
@@ -62,17 +60,14 @@ function createToken(user) {
 }
 
 function publicUser(user) {
-  return { id: user.id, name: user.name, email: user.email, role: user.role }
+  const roles = [...new Set(['captain', ...(user.roles || []), ...(user.role ? [user.role] : [])])]
+  return { id: user.id, name: user.name, email: user.email, roles }
 }
 
 router.post('/register', async (req, res, next) => {
   try {
     const { data, error } = validate(registerSchema, req.body)
     if (error) return res.status(400).json({ message: error })
-    if (data.role === 'organizer' && (!process.env.ORGANIZER_SIGNUP_CODE || data.inviteCode !== process.env.ORGANIZER_SIGNUP_CODE)) {
-      return res.status(403).json({ message: 'A valid organizer invite code is required.' })
-    }
-
     const existingUser = await User.exists({ email: data.email })
     if (existingUser) return res.status(409).json({ message: 'An account with this email already exists.' })
 
@@ -84,7 +79,7 @@ router.post('/register', async (req, res, next) => {
       phone: data.phone,
       whatsappOptIn: data.whatsappOptIn,
       passwordHash,
-      role: data.role,
+      roles: ['captain'],
       emailVerified: false,
       emailVerificationCodeHash: hashVerificationCode(code),
       emailVerificationExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
@@ -108,7 +103,7 @@ router.post('/login', async (req, res, next) => {
     const { data, error } = validate(loginSchema, req.body)
     if (error) return res.status(400).json({ message: error })
 
-    const user = await User.findOne({ email: data.email }).select('+passwordHash')
+    const user = await User.findOne({ email: data.email }).select('+passwordHash +role')
     const passwordMatches = user?.passwordHash && await bcrypt.compare(data.password, user.passwordHash)
     if (!passwordMatches) return res.status(401).json({ message: 'Email or password is incorrect.' })
     if (!user.emailVerified) return res.status(403).json({ message: 'Verify your email before signing in.' })
@@ -136,7 +131,7 @@ router.post('/google', async (req, res, next) => {
       return res.status(401).json({ message: 'Google did not provide a verified email address.' })
     }
     const email = profile.email.trim().toLowerCase()
-    let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email }] }).select('+googleId')
+    let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email }] }).select('+googleId +role')
     if (user) {
       if (user.googleId && user.googleId !== profile.sub) return res.status(409).json({ message: 'This email is linked to another Google account.' })
       user.googleId = profile.sub
@@ -149,7 +144,7 @@ router.post('/google', async (req, res, next) => {
         email,
         googleId: profile.sub,
         emailVerified: true,
-        role: 'captain',
+        roles: ['captain'],
       })
     }
     return res.json({ token: createToken(user), user: publicUser(user) })
@@ -209,6 +204,21 @@ router.post('/resend-verification', async (req, res, next) => {
 
 router.get('/me', requireAuth, (req, res) => {
   res.json({ user: publicUser(req.user) })
+})
+
+router.post('/enable-organizer', requireAuth, async (req, res, next) => {
+  try {
+    const body = z.object({ inviteCode: z.string().trim().min(1).max(128) }).strict().safeParse(req.body)
+    if (!body.success) return res.status(400).json({ message: 'Enter a valid organizer invite code.' })
+    if (!process.env.ORGANIZER_SIGNUP_CODE) return res.status(503).json({ message: 'Organizer access is not configured yet.' })
+    if (body.data.inviteCode !== process.env.ORGANIZER_SIGNUP_CODE) return res.status(403).json({ message: 'That organizer invite code is not valid.' })
+
+    const user = await User.findByIdAndUpdate(req.user.id, { $addToSet: { roles: 'organizer' } }, { new: true }).select('_id name email roles +role')
+    if (!user) return res.status(401).json({ message: 'This account no longer exists. Sign in again.' })
+    return res.json({ user: publicUser(user) })
+  } catch (error) {
+    return next(error)
+  }
 })
 
 // Example organizer-only route to demonstrate the role guard for future features.

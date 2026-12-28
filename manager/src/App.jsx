@@ -22,7 +22,7 @@ function Brand({ compact = false, to = '/login' }) {
   )
 }
 
-const emptyForm = { name: '', email: '', password: '', role: 'captain', inviteCode: '', phone: '', whatsappOptIn: false }
+const emptyForm = { name: '', email: '', password: '', phone: '', whatsappOptIn: false }
 
 function AuthPage({ mode }) {
   const isRegister = mode === 'register'
@@ -167,7 +167,7 @@ function AuthPage({ mode }) {
             <div className="eyebrow"><span className="eyebrow-dot" /> YOUR ARENA STARTS HERE</div>
             <h1>{verificationEmail ? 'Verify your email' : isRegister ? 'Create your account' : 'Welcome back'}</h1>
             <p className="auth-subtitle">
-              {verificationEmail ? `Enter the 6-digit code we sent to ${verificationEmail}.` : isRegister ? 'Join the game. Bring your people together.' : 'Sign in to manage your tournaments and teams.'}
+              {verificationEmail ? `Enter the 6-digit code we sent to ${verificationEmail}.` : isRegister ? 'Create one account to play in tournaments and choose organizer mode whenever you need it.' : 'Sign in, then choose whether you want to play or organize today.'}
             </p>
 
             {verificationEmail ? <form onSubmit={verifyEmail} noValidate>
@@ -192,15 +192,6 @@ function AuthPage({ mode }) {
               <label className="field-label">Password
                 <input type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" />
               </label>
-              {isRegister && <label className="field-label">I’m joining as
-                <select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-                  <option value="captain">Team captain / player</option>
-                  <option value="organizer">Tournament organizer</option>
-                </select>
-              </label>}
-              {isRegister && form.role === 'organizer' && <label className="field-label">Organizer invite code
-                <input autoComplete="off" value={form.inviteCode} onChange={(event) => setForm({ ...form, inviteCode: event.target.value })} placeholder="Enter the code from your administrator" />
-              </label>}
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="primary-button" type="submit" disabled={busy}>
                 {busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}
@@ -353,7 +344,7 @@ function TournamentForm({ onCancel, onCreated }) {
   </section>
 }
 
-function OrganizerWorkspace({ user, signOut }) {
+function OrganizerWorkspace({ user, signOut, onSwitchMode }) {
   const [tournaments, setTournaments] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -405,7 +396,7 @@ function OrganizerWorkspace({ user, signOut }) {
   }
 
   return <main className="workspace-page">
-    <header className="workspace-header"><Brand compact to="/dashboard" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Organizer</small></span><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
+    <header className="workspace-header"><Brand compact to="/dashboard" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Organizer mode</small></span><button className="mode-switch-button" onClick={onSwitchMode}>Switch mode</button><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
     <div className="workspace-content">
       {creating ? <TournamentForm onCancel={() => setCreating(false)} onCreated={onCreated} /> : reviewing ? <EntryReview tournament={reviewing} onBack={() => setReviewing(null)} /> : viewingTournament ? <TournamentMatchesPage tournamentId={viewingTournament.id} canScore onBack={() => setViewingTournament(null)} /> : <>
         <section className="workspace-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> ORGANIZER WORKSPACE</span><h1>Your tournaments</h1><p>Set up a tournament and bring every kind of game into the arena.</p></div><button className="primary-button create-button" onClick={() => setCreating(true)}><span className="button-plus">+</span> Create tournament</button></section>
@@ -634,7 +625,7 @@ function TournamentMatchesPage({ tournamentId, canScore = false, onBack }) {
     </section>
 }
 
-function PlayerWorkspace({ user, signOut }) {
+function PlayerWorkspace({ user, signOut, onSwitchMode }) {
   const [tournaments, setTournaments] = useState([])
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
@@ -667,7 +658,7 @@ function PlayerWorkspace({ user, signOut }) {
   const existingEntry = (tournamentId) => entries.find((entry) => entry.tournament?.id === tournamentId)
 
   return <main className="workspace-page">
-    <header className="workspace-header"><Brand compact to="/tournaments" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Player / Team Captain</small></span><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
+    <header className="workspace-header"><Brand compact to="/tournaments" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Player mode</small></span><button className="mode-switch-button" onClick={onSwitchMode}>Switch mode</button><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
     <div className="workspace-content">
       {selected ? <PlayerEntryForm tournament={selected} onCancel={() => setSelected(null)} onSubmit={submitEntry} busy={busy} error={error} /> : <>
         <section className="workspace-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> PLAYER WORKSPACE</span><h1>Find your next game</h1><p>Join a tournament as a team or solo player, then track your approval here.</p></div></section>
@@ -681,29 +672,90 @@ function PlayerWorkspace({ user, signOut }) {
   </main>
 }
 
+function ModeChooser({ user, onChoose }) {
+  const organizerEnabled = (user.roles || (user.role ? [user.role] : [])).includes('organizer')
+  const [inviteCode, setInviteCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function enableOrganizer(event) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      const result = await apiRequest('/auth/enable-organizer', {
+        method: 'POST',
+        body: JSON.stringify({ inviteCode }),
+      })
+      onChoose('organizer', result.user)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <main className="workspace-page">
+    <header className="workspace-header"><Brand compact to="/dashboard" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Signed in</small></span><button className="signout-button" onClick={() => { clearSession(); window.location.assign('/login') }}>Sign out</button></div></header>
+    <div className="workspace-content mode-picker-content">
+      <section className="mode-picker-heading"><span className="eyebrow"><span className="eyebrow-dot" /> YOUR NAMMAARENA ACCOUNT</span><h1>What are you here to do?</h1><p>Choose a mode for today. You can switch modes any time without signing out.</p></section>
+      <div className="mode-card-grid">
+        <button className="mode-card" onClick={() => onChoose('captain')}>
+          <span className="mode-card-icon">🏆</span><span className="mode-card-label">PLAYER MODE</span><strong>Join a tournament</strong><span className="mode-card-copy">Find open tournaments, register your team or play solo, and follow your matches.</span><span className="mode-card-link">Continue as player <b>↗</b></span>
+        </button>
+        <section className={`mode-card organizer-mode-card ${organizerEnabled ? '' : 'mode-card-locked'}`}>
+          <span className="mode-card-icon">⚡</span><span className="mode-card-label">ORGANIZER MODE</span><strong>Run a tournament</strong><span className="mode-card-copy">Create events, review registrations, build fixtures, and update live scores.</span>
+          {organizerEnabled ? <button className="mode-card-link mode-card-action" onClick={() => onChoose('organizer')}>Continue as organizer <b>↗</b></button> : <form className="organizer-unlock-form" onSubmit={enableOrganizer}><label className="field-label">Organizer invite code<input autoComplete="off" value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} placeholder="Enter your invite code" /></label>{error && <p className="form-error" role="alert">{error}</p>}<button className="secondary-button" type="submit" disabled={busy || !inviteCode.trim()}>{busy ? 'Checking…' : 'Unlock organizer mode'} <span>↗</span></button></form>}
+        </section>
+      </div>
+    </div>
+  </main>
+}
+
 function Dashboard() {
   const navigate = useNavigate()
-  const [user, setUser] = useState(() => getSession()?.user || null)
+  const [session, setSession] = useState(() => getSession())
+  const user = session?.user || null
+  const allowedRoles = user?.roles || (user?.role ? ['captain', user.role] : ['captain'])
+  const [activeRole, setActiveRole] = useState(() => allowedRoles.includes(session?.activeRole) ? session.activeRole : null)
 
   useEffect(() => {
-    const handleExpiredSession = () => setUser(null)
+    const handleExpiredSession = () => { setSession(null); setActiveRole(null) }
     window.addEventListener('nammaarena:session-expired', handleExpiredSession)
     return () => window.removeEventListener('nammaarena:session-expired', handleExpiredSession)
   }, [])
 
   function signOut() {
     clearSession()
-    setUser(null)
+    setSession(null)
+    setActiveRole(null)
     navigate('/login')
   }
 
   if (!user) return <Navigate to="/login" replace />
-  return user.role === 'organizer' ? <OrganizerWorkspace user={user} signOut={signOut} /> : <PlayerWorkspace user={user} signOut={signOut} />
+  function chooseMode(role, updatedUser = user) {
+    const nextSession = { ...getSession(), user: updatedUser, activeRole: role }
+    saveSession(nextSession)
+    setSession(nextSession)
+    setActiveRole(role)
+  }
+  function switchMode() {
+    const nextSession = { ...getSession() }
+    delete nextSession.activeRole
+    saveSession(nextSession)
+    setSession(nextSession)
+    setActiveRole(null)
+  }
+  if (!activeRole || !allowedRoles.includes(activeRole)) return <ModeChooser user={user} onChoose={chooseMode} />
+  return activeRole === 'organizer'
+    ? <OrganizerWorkspace user={user} signOut={signOut} onSwitchMode={switchMode} />
+    : <PlayerWorkspace user={user} signOut={signOut} onSwitchMode={switchMode} />
 }
 
 function PublicMatchPage() {
   const { tournamentId } = useParams()
-  const canScore = getSession()?.user?.role === 'organizer'
+  const matchSession = getSession()
+  const canScore = matchSession?.activeRole === 'organizer' && (matchSession?.user?.roles || (matchSession?.user?.role ? [matchSession.user.role] : [])).includes('organizer')
   return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/dashboard" /><Link className="public-signin-link" to={canScore ? '/dashboard' : '/login'}>{canScore ? 'Organizer dashboard' : 'Sign in'}</Link></header><div className="workspace-content"><TournamentMatchesPage tournamentId={tournamentId} canScore={canScore} /></div></main>
 }
 
@@ -723,7 +775,7 @@ function PublicTournamentsPage() {
   }, [])
 
   const visible = filter === 'all' ? tournaments : tournaments.filter((item) => item.category === filter)
-  return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/tournaments" /><div className="public-nav"><Link to="/login">Sign in</Link><Link className="public-create-link" to="/register">Create account</Link></div></header><div className="workspace-content"><section className="workspace-intro public-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> OPEN TO EVERYONE</span><h1>Find your arena</h1><p>Follow tournaments, fixtures, and live scores across sports and esports.</p></div><div className="category-filter" role="group" aria-label="Filter tournaments by category"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'sport' ? 'active' : ''} onClick={() => setFilter('sport')}>Sports</button><button className={filter === 'esport' ? 'active' : ''} onClick={() => setFilter('esport')}>Esports</button></div></section>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : visible.length ? <div className="tournament-grid">{visible.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span></div><div className="public-card-action">{item.fixturesGenerated ? <Link className="secondary-button" to={`/tournaments/${item.id}/matches`}>View fixtures & live scores <span>↗</span></Link> : item.status === 'registration_open' ? <Link className="text-action" to="/register">Create a player account to register →</Link> : <span className="public-waiting">Fixtures are coming soon</span>}</div></article>)}</div> : <div className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO TOURNAMENTS TO SHOW</span><h2>Check back soon</h2><p>When an organizer opens registration, tournaments will appear here.</p><Link className="secondary-button" to="/register">Join NammaArena <span>↗</span></Link></div>}</div></main>
+  return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/tournaments" /><div className="public-nav"><Link to="/login">Sign in</Link><Link className="public-create-link" to="/register">Create account</Link></div></header><div className="workspace-content"><section className="workspace-intro public-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> OPEN TO EVERYONE</span><h1>Find your arena</h1><p>Follow tournaments, fixtures, and live scores across sports and esports.</p></div><div className="category-filter" role="group" aria-label="Filter tournaments by category"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'sport' ? 'active' : ''} onClick={() => setFilter('sport')}>Sports</button><button className={filter === 'esport' ? 'active' : ''} onClick={() => setFilter('esport')}>Esports</button></div></section>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : visible.length ? <div className="tournament-grid">{visible.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span></div><div className="public-card-action">{item.fixturesGenerated ? <Link className="secondary-button" to={`/tournaments/${item.id}/matches`}>View fixtures & live scores <span>↗</span></Link> : item.status === 'registration_open' ? <Link className="text-action" to="/register">Create an account to register →</Link> : <span className="public-waiting">Fixtures are coming soon</span>}</div></article>)}</div> : <div className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO TOURNAMENTS TO SHOW</span><h2>Check back soon</h2><p>When an organizer opens registration, tournaments will appear here.</p><Link className="secondary-button" to="/register">Join NammaArena <span>↗</span></Link></div>}</div></main>
 }
 
 function App() {

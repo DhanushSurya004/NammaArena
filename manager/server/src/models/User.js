@@ -10,7 +10,11 @@ const userSchema = new mongoose.Schema({
   emailVerificationExpiresAt: { type: Date, select: false },
   passwordHash: { type: String, select: false },
   googleId: { type: String, unique: true, sparse: true, select: false },
-  role: { type: String, required: true, enum: ['organizer', 'captain'], default: 'captain' },
+  // A user can use both modes with one account. Every account starts with
+  // player capability; organizer capability is added after invite validation.
+  roles: { type: [{ type: String, enum: ['organizer', 'captain'] }], default: ['captain'] },
+  // Kept temporarily so accounts created before the roles field still load.
+  role: { type: String, enum: ['organizer', 'captain'], select: false },
 }, { timestamps: true })
 
 export const User = mongoose.model('User', userSchema)

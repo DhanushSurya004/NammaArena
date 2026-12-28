@@ -27,6 +27,7 @@ export async function apiRequest(path, options = {}) {
       headers: {
         'Content-Type': 'application/json',
         ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        ...(session?.activeRole ? { 'X-Active-Role': session.activeRole } : {}),
         ...options.headers,
       },
     })
