@@ -30,7 +30,7 @@ function validate(schema, body) {
 function createToken(user) {
   return jwt.sign({ role: user.role }, process.env.JWT_SECRET, {
     subject: user.id,
-    expiresIn: process.env.JWT_EXPIRES_IN || '1d',
+    expiresIn: process.env.JWT_EXPIRES_IN || '30d',
   })
 }
 

@@ -35,6 +35,14 @@ export async function apiRequest(path, options = {}) {
   }
 
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.message || 'Something went wrong. Please try again.')
+  if (!response.ok) {
+    if (response.status === 401 && session?.token && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+      clearSession()
+      window.dispatchEvent(new Event('nammaarena:session-expired'))
+    }
+    const error = new Error(data.message || 'Something went wrong. Please try again.')
+    error.status = response.status
+    throw error
+  }
   return data
 }

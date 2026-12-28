@@ -566,22 +566,20 @@ function PlayerWorkspace({ user, signOut }) {
 
 function Dashboard() {
   const navigate = useNavigate()
-  const [user, setUser] = useState(getSession()?.user)
-  const [loading, setLoading] = useState(true)
+  const [user, setUser] = useState(() => getSession()?.user || null)
 
   useEffect(() => {
-    apiRequest('/auth/me').then((data) => setUser(data.user)).catch(() => {
-      clearSession()
-      setUser(null)
-    }).finally(() => setLoading(false))
+    const handleExpiredSession = () => setUser(null)
+    window.addEventListener('nammaarena:session-expired', handleExpiredSession)
+    return () => window.removeEventListener('nammaarena:session-expired', handleExpiredSession)
   }, [])
 
   function signOut() {
     clearSession()
+    setUser(null)
     navigate('/login')
   }
 
-  if (loading) return <main className="dashboard-page"><p>Loading your account…</p></main>
   if (!user) return <Navigate to="/login" replace />
   return user.role === 'organizer' ? <OrganizerWorkspace user={user} signOut={signOut} /> : <PlayerWorkspace user={user} signOut={signOut} />
 }

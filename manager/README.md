@@ -42,7 +42,7 @@ Deploy the frontend and API as two Vercel projects from this same GitHub reposit
 4. API project: set **Root Directory** to `manager/server`. Vercel detects the Express app exported by `src/app.js`. Add these environment variables for Production (and Preview if needed):
    - `MONGODB_URI` — your MongoDB Atlas connection string.
    - `JWT_SECRET` — a private random string with at least 32 characters.
-   - `JWT_EXPIRES_IN` — `1d`.
+   - `JWT_EXPIRES_IN` — `30d` so users stay signed in on this device between visits.
    - `CLIENT_ORIGIN` — the exact frontend URL, such as `https://nammaarena.vercel.app`.
    - `ORGANIZER_SIGNUP_CODE` — a private invite code that you will use to create organizer accounts.
 5. Deploy the API first, copy its URL into `VITE_API_URL` in the frontend project, then deploy the frontend. If you change an environment variable later, redeploy that project.
