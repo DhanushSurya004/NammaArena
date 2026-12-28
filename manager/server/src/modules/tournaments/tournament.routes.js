@@ -362,7 +362,12 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
     if (!reserved) return res.status(409).json({ message: 'This tournament has reached its entry limit or registration just closed.' })
     reservedTournamentId = reserved.id
 
-    const entry = await Entry.create({ ...result.data, tournamentId: tournament.id, captainId: req.user.id })
+    const entry = await Entry.create({
+      ...result.data,
+      members: result.data.members.map((name) => ({ name })),
+      tournamentId: tournament.id,
+      captainId: req.user.id,
+    })
     return res.status(201).json({ entry: { id: entry.id, name: entry.name, entryType: entry.entryType, members: entry.members, status: entry.status } })
   } catch (error) {
     if (reservedTournamentId) await Tournament.updateOne({ _id: reservedTournamentId, reservedEntries: { $gt: 0 } }, { $inc: { reservedEntries: -1 } }).catch(() => {})
