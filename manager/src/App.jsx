@@ -27,9 +27,15 @@ const emptyForm = { name: '', email: '', password: '', role: 'captain', inviteCo
 function AuthPage({ mode }) {
   const isRegister = mode === 'register'
   const navigate = useNavigate()
+  const savedSession = getSession()
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  // A saved session should win over the login URL when the user reopens a bookmark.
+  if (!isRegister && savedSession?.token && savedSession?.user) {
+    return <Navigate to="/dashboard" replace />
+  }
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -590,6 +596,11 @@ function PublicMatchPage() {
   return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/dashboard" /><Link className="public-signin-link" to={canScore ? '/dashboard' : '/login'}>{canScore ? 'Organizer dashboard' : 'Sign in'}</Link></header><div className="workspace-content"><TournamentMatchesPage tournamentId={tournamentId} canScore={canScore} /></div></main>
 }
 
+function HomeRedirect() {
+  const session = getSession()
+  return <Navigate to={session?.token && session?.user ? '/dashboard' : '/tournaments'} replace />
+}
+
 function PublicTournamentsPage() {
   const [tournaments, setTournaments] = useState([])
   const [filter, setFilter] = useState('all')
@@ -606,7 +617,7 @@ function PublicTournamentsPage() {
 
 function App() {
   return <Routes>
-    <Route path="/" element={<Navigate to="/tournaments" replace />} />
+    <Route path="/" element={<HomeRedirect />} />
     <Route path="/tournaments" element={<PublicTournamentsPage />} />
     <Route path="/login" element={<AuthPage key="login" mode="login" />} />
     <Route path="/register" element={<AuthPage key="register" mode="register" />} />
