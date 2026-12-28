@@ -45,6 +45,11 @@ Deploy the frontend and API as two Vercel projects from this same GitHub reposit
    - `JWT_EXPIRES_IN` — `30d` so users stay signed in on this device between visits.
    - `CLIENT_ORIGIN` — the exact frontend URL, such as `https://nammaarena.vercel.app`.
    - `ORGANIZER_SIGNUP_CODE` — a private invite code that you will use to create organizer accounts.
+   - `RESEND_API_KEY` — the Resend API key used to send signup verification and tournament emails.
+   - `EMAIL_FROM` — a sender address on a domain verified in Resend, for example `NammaArena <hello@your-domain.com>`.
+   - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` — Meta WhatsApp Cloud API credentials. Leave unset to skip WhatsApp delivery while email notifications still work.
+   - `WHATSAPP_API_VERSION` — a supported Graph API version, such as `v23.0`.
+   - `WHATSAPP_APPROVAL_TEMPLATE` and `WHATSAPP_FIXTURES_TEMPLATE` — approved `en_US` WhatsApp template names. Their body variables must be `{{1}} entry name, {{2}} tournament name, {{3}} status` for review; and `{{1}} tournament name, {{2}} fixture URL` for fixtures.
 5. Deploy the API first, copy its URL into `VITE_API_URL` in the frontend project, then deploy the frontend. If you change an environment variable later, redeploy that project.
 6. Open the frontend URL and try account registration, sign-in, and the public tournament pages. For organizer signup, use the `ORGANIZER_SIGNUP_CODE` you configured.
 
@@ -56,6 +61,8 @@ Never put MongoDB credentials, JWT secrets, or the organizer invite code in `VIT
 
 - `POST /api/auth/register` — create an organizer or captain account.
 - `POST /api/auth/login` — verify credentials and return a JWT.
+- `POST /api/auth/verify-email` — verify a 6-digit signup code and return a JWT.
+- `POST /api/auth/resend-verification` — send another signup code.
 - `GET /api/auth/me` — return the current user; requires `Authorization: Bearer <token>`.
 - `GET /api/auth/organizer-check` — example role-protected endpoint; organizer JWT required.
 - `GET /api/health` — API availability check.
@@ -94,3 +101,6 @@ Match score changes are sent to Socket.io room `match:<matchId>` as `match:updat
 10. Close registration, review all pending requests, and choose **Generate fixtures**. League rounds should show a bye for an odd entry count; knockout fixtures should auto-advance byes.
 11. Open a match and submit score updates. For Cricket, add a delivery with batter, bowler, runs, extras, and optional wicket. Open the same public match URL in another browser tab to see live score updates.
 12. Try an end date before the start date, a team with no members, or a duplicate registration; the page/API should reject invalid data.
+13. Signup requires a 6-digit code sent by Resend. Verify `RESEND_API_KEY` and `EMAIL_FROM` are set before testing a new account.
+14. For a BGMI tournament, register a team of 2, 3, or 4 total players including the captain. The API rejects solo entries or a different teammate count.
+15. After approving/rejecting an entry or generating fixtures, check the captain’s inbox. WhatsApp sends only when they opted in and Meta credentials plus approved templates are configured.

@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { Entry } from '../../models/Entry.js'
 import { Tournament } from '../../models/Tournament.js'
+import { emailHtml, sendEmail } from '../../services/email.js'
+import { sendWhatsAppTemplate } from '../../services/whatsapp.js'
 
 const router = Router()
 
@@ -55,7 +57,7 @@ router.patch('/:entryId/review', requireAuth, requireRole('organizer'), async (r
     const body = z.object({ status: z.enum(['approved', 'rejected']) }).strict().safeParse(req.body)
     if (!body.success) return res.status(400).json({ message: 'Review status must be approved or rejected.' })
 
-    const entry = await Entry.findById(req.params.entryId).populate('tournamentId', 'organizerId')
+    const entry = await Entry.findById(req.params.entryId).populate('tournamentId', 'organizerId name gameName')
     if (!entry || String(entry.tournamentId.organizerId) !== req.user.id) {
       return res.status(404).json({ message: 'Entry not found.' })
     }
@@ -65,12 +67,34 @@ router.patch('/:entryId/review', requireAuth, requireRole('organizer'), async (r
       { _id: entry.id, status: 'pending' },
       { $set: { status: body.data.status, reviewedBy: req.user.id, reviewedAt: new Date() } },
       { new: true },
-    ).populate('captainId', 'name email')
+    ).populate('captainId', 'name email phone whatsappOptIn').populate('tournamentId', 'name gameName')
     if (!reviewed) return res.status(409).json({ message: 'This entry has already been reviewed.' })
 
     if (body.data.status === 'rejected') {
       await Tournament.updateOne({ _id: entry.tournamentId.id, reservedEntries: { $gt: 0 } }, { $inc: { reservedEntries: -1 } })
     }
+    const notifications = []
+    if (reviewed.captainId?.email) {
+      const approved = body.data.status === 'approved'
+      const title = approved ? 'Your tournament entry is approved' : 'Your tournament entry was not approved'
+      const paragraph = approved
+        ? `Your entry “${reviewed.name}” for ${reviewed.tournamentId?.name || 'the tournament'} has been approved.`
+        : `Your entry “${reviewed.name}” for ${reviewed.tournamentId?.name || 'the tournament'} was not approved.`
+      notifications.push(sendEmail({
+        to: reviewed.captainId.email,
+        subject: `${title}: ${reviewed.tournamentId?.name || 'NammaArena'}`,
+        text: paragraph,
+        html: emailHtml(title, [paragraph]),
+      }).catch((emailError) => console.error('Entry review email failed:', emailError.message)))
+    }
+    if (reviewed.captainId?.whatsappOptIn && reviewed.captainId?.phone) {
+      notifications.push(sendWhatsAppTemplate({
+        to: reviewed.captainId.phone,
+        templateName: process.env.WHATSAPP_APPROVAL_TEMPLATE,
+        parameters: [reviewed.name, reviewed.tournamentId?.name || 'the tournament', body.data.status],
+      }).catch((messageError) => console.error('Entry review WhatsApp failed:', messageError.message)))
+    }
+    await Promise.all(notifications)
     return res.json({ entry: safeEntry(reviewed) })
   } catch (error) {
     return next(error)

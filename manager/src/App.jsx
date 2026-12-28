@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { io } from 'socket.io-client'
 import { apiRequest, saveSession, getSession, clearSession } from './lib/api'
@@ -22,7 +22,7 @@ function Brand({ compact = false, to = '/login' }) {
   )
 }
 
-const emptyForm = { name: '', email: '', password: '', role: 'captain', inviteCode: '' }
+const emptyForm = { name: '', email: '', password: '', role: 'captain', inviteCode: '', phone: '', whatsappOptIn: false }
 
 function AuthPage({ mode }) {
   const isRegister = mode === 'register'
@@ -31,6 +31,50 @@ function AuthPage({ mode }) {
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [verificationEmail, setVerificationEmail] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
+  const googleButtonRef = useRef(null)
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
+
+  useEffect(() => {
+    if (!googleClientId || verificationEmail) return
+    let cancelled = false
+    const setupGoogle = () => {
+      if (cancelled || !window.google?.accounts?.id || !googleButtonRef.current) return
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async ({ credential }) => {
+          setError('')
+          setBusy(true)
+          try {
+            const result = await apiRequest('/auth/google', { method: 'POST', body: JSON.stringify({ credential }) })
+            saveSession(result)
+            navigate('/dashboard')
+          } catch (requestError) {
+            setError(requestError.message)
+          } finally {
+            setBusy(false)
+          }
+        },
+      })
+      googleButtonRef.current.replaceChildren()
+      window.google.accounts.id.renderButton(googleButtonRef.current, { theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', width: Math.min(360, googleButtonRef.current.clientWidth || 360) })
+    }
+    if (window.google?.accounts?.id) setupGoogle()
+    else {
+      let script = document.querySelector('script[data-google-identity]')
+      if (!script) {
+        script = document.createElement('script')
+        script.src = 'https://accounts.google.com/gsi/client'
+        script.async = true
+        script.defer = true
+        script.dataset.googleIdentity = 'true'
+        document.head.appendChild(script)
+      }
+      script.addEventListener('load', setupGoogle)
+    }
+    return () => { cancelled = true }
+  }, [googleClientId, navigate, verificationEmail])
 
   // A saved session should win over the login URL when the user reopens a bookmark.
   if (!isRegister && savedSession?.token && savedSession?.user) {
@@ -42,6 +86,14 @@ function AuthPage({ mode }) {
     setError('')
     if (isRegister && form.name.trim().length < 2) {
       setError('Name must be at least 2 characters.')
+      return
+    }
+    if (isRegister && form.phone.trim() && !/^\+[1-9]\d{7,14}$/.test(form.phone.trim())) {
+      setError('Enter a phone number with country code, such as +919876543210.')
+      return
+    }
+    if (isRegister && form.whatsappOptIn && !form.phone.trim()) {
+      setError('Add your phone number to receive WhatsApp updates.')
       return
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
@@ -59,8 +111,46 @@ function AuthPage({ mode }) {
         method: 'POST',
         body: JSON.stringify(isRegister ? form : { email: form.email, password: form.password }),
       })
+      if (isRegister) {
+        setVerificationEmail(form.email.trim().toLowerCase())
+        return
+      }
       saveSession(result)
       navigate('/dashboard')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyEmail(event) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      const result = await apiRequest('/auth/verify-email', {
+        method: 'POST',
+        body: JSON.stringify({ email: verificationEmail, code: verificationCode }),
+      })
+      saveSession(result)
+      navigate('/dashboard')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendCode() {
+    setError('')
+    setBusy(true)
+    try {
+      await apiRequest('/auth/resend-verification', {
+        method: 'POST',
+        body: JSON.stringify({ email: verificationEmail }),
+      })
+      setError('A new verification code was sent.')
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -75,15 +165,27 @@ function AuthPage({ mode }) {
         <div className="auth-card-wrap">
           <div className="auth-card">
             <div className="eyebrow"><span className="eyebrow-dot" /> YOUR ARENA STARTS HERE</div>
-            <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+            <h1>{verificationEmail ? 'Verify your email' : isRegister ? 'Create your account' : 'Welcome back'}</h1>
             <p className="auth-subtitle">
-              {isRegister ? 'Join the game. Bring your people together.' : 'Sign in to manage your tournaments and teams.'}
+              {verificationEmail ? `Enter the 6-digit code we sent to ${verificationEmail}.` : isRegister ? 'Join the game. Bring your people together.' : 'Sign in to manage your tournaments and teams.'}
             </p>
 
-            <form onSubmit={handleSubmit} noValidate>
+            {verificationEmail ? <form onSubmit={verifyEmail} noValidate>
+              <label className="field-label">Verification code
+                <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength="6" required value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6-digit code" />
+              </label>
+              {error && <p className={error.startsWith('A new verification') ? 'form-success' : 'form-error'} role="status">{error}</p>}
+              <button className="primary-button" type="submit" disabled={busy || verificationCode.length !== 6}>{busy ? 'Please wait…' : 'Verify email'} {!busy && <span aria-hidden="true">↗</span>}</button>
+              <p className="switch-auth"><button className="text-action" type="button" onClick={resendCode} disabled={busy}>Send another code</button></p>
+            </form> : <form onSubmit={handleSubmit} noValidate>
               {isRegister && <label className="field-label">Full name
                 <input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" />
               </label>}
+              {isRegister && <label className="field-label">Phone number (optional)
+                <input type="tel" autoComplete="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+919876543210" />
+                <span className="field-hint">Use the + country code format if you want WhatsApp updates.</span>
+              </label>}
+              {isRegister && <label className="consent-label"><input type="checkbox" checked={form.whatsappOptIn} onChange={(event) => setForm({ ...form, whatsappOptIn: event.target.checked })} /><span>I agree to receive tournament updates on WhatsApp.</span></label>}
               <label className="field-label">Email address
                 <input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" />
               </label>
@@ -104,7 +206,12 @@ function AuthPage({ mode }) {
                 {busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}
                 {!busy && <span aria-hidden="true">↗</span>}
               </button>
-            </form>
+            </form>}
+
+            {!verificationEmail && googleClientId && <div className="google-signin">
+              <div className="auth-divider"><span />or continue with<span /></div>
+              <div ref={googleButtonRef} className="google-button-wrap" />
+            </div>}
 
             <p className="switch-auth">
               {isRegister ? 'Already have an account?' : 'New to NammaArena?'}{' '}
@@ -337,16 +444,20 @@ function EntryReview({ tournament, onBack }) {
 }
 
 function PlayerEntryForm({ tournament, onCancel, onSubmit, busy, error }) {
+  const isBgmiTournament = tournament.gameName.toLowerCase().includes('bgmi')
   const [entryType, setEntryType] = useState('team')
   const [name, setName] = useState('')
   const [membersText, setMembersText] = useState('')
+  const [teamSize, setTeamSize] = useState(4)
 
   function submit(event) {
     event.preventDefault()
-    onSubmit({ entryType, name, members: entryType === 'team' ? membersText.split(/\r?\n/).map((member) => member.trim()).filter(Boolean) : [] })
+    const members = entryType === 'team' ? membersText.split(/\r?\n/).map((member) => member.trim()).filter(Boolean) : []
+    if (isBgmiTournament && members.length !== teamSize - 1) return
+    onSubmit({ entryType, name, members })
   }
 
-  return <section className="application-panel"><button type="button" className="back-link" onClick={onCancel}>← Back to open tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> JOIN TOURNAMENT</span><h1>{tournament.name}</h1><p>{tournament.gameName} · {tournament.format} · {tournament.venue}</p></div></div><form className="application-form" onSubmit={submit}><label className="field-label">Registering as<select value={entryType} onChange={(event) => setEntryType(event.target.value)}><option value="team">Team</option><option value="solo">Solo player</option></select></label><label className="field-label">{entryType === 'team' ? 'Team name' : 'Player name'}<input required minLength="2" maxLength="80" value={name} onChange={(event) => setName(event.target.value)} placeholder={entryType === 'team' ? 'Enter your team name' : 'Enter player name'} /></label>{entryType === 'team' && <label className="field-label">Team members <span className="field-hint">One name per line, up to 30 members</span><textarea required rows="5" value={membersText} onChange={(event) => setMembersText(event.target.value)} placeholder={'Player one\nPlayer two'} /></label>}{error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit registration'} {!busy && <span aria-hidden="true">↗</span>}</button></div></form></section>
+  return <section className="application-panel"><button type="button" className="back-link" onClick={onCancel}>← Back to open tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> JOIN TOURNAMENT</span><h1>{tournament.name}</h1><p>{tournament.gameName} · {tournament.format} · {tournament.venue}</p></div></div><form className="application-form" onSubmit={submit}>{!isBgmiTournament && <label className="field-label">Registering as<select value={entryType} onChange={(event) => setEntryType(event.target.value)}><option value="team">Team</option><option value="solo">Solo player</option></select></label>}<label className="field-label">{entryType === 'team' ? 'Team name' : 'Player name'}<input required minLength="2" maxLength="80" value={name} onChange={(event) => setName(event.target.value)} placeholder={entryType === 'team' ? 'Enter your team name' : 'Enter player name'} /></label>{isBgmiTournament && <label className="field-label">Total players (including you)<select value={teamSize} onChange={(event) => setTeamSize(Number(event.target.value))}><option value={2}>2 players</option><option value={3}>3 players</option><option value={4}>4 players</option></select></label>}{entryType === 'team' && <label className="field-label">{isBgmiTournament ? 'Teammate names' : 'Team members'} <span className="field-hint">{isBgmiTournament ? `Enter ${teamSize - 1} other player${teamSize === 2 ? '' : 's'}; your captain account counts as 1.` : 'One name per line, up to 30 members'}</span><textarea required rows="5" value={membersText} onChange={(event) => setMembersText(event.target.value)} placeholder={isBgmiTournament ? Array.from({ length: teamSize - 1 }, (_, index) => `Player ${index + 1}`).join('\n') : 'Player one\nPlayer two'} /></label>}{error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit" disabled={busy || (isBgmiTournament && membersText.split(/\r?\n/).map((member) => member.trim()).filter(Boolean).length !== teamSize - 1)}>{busy ? 'Submitting…' : 'Submit registration'} {!busy && <span aria-hidden="true">↗</span>}</button></div></form></section>
 }
 
 function formatCricketBall(payload) {

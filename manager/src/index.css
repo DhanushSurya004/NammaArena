@@ -36,10 +36,17 @@ h1 { margin: 19px 0 8px; color: #152442; font-size: clamp(30px, 3.2vw, 39px); li
 .field-label input::placeholder { color: #aab2c0; }
 .field-label input:focus, .field-label select:focus { border-color: #315caa; box-shadow: 0 0 0 3px #315caa18; }
 .form-error { margin: -4px 0 0; color: #b42335; font-size: 12px; line-height: 1.5; }
+.form-success { margin: -4px 0 0; color: #28764b; font-size: 12px; line-height: 1.5; }
+.consent-label { display: flex; align-items: flex-start; gap: 8px; color: #68778c; font-size: 11px; line-height: 1.5; }
+.consent-label input { margin-top: 2px; accent-color: #173a70; }
 .primary-button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 12px; height: 49px; margin-top: 4px; border: 0; border-radius: 9px; color: #fff; background: #16376c; font-size: 13px; font-weight: 720; cursor: pointer; box-shadow: 0 6px 15px #16376c20; transition: background .18s, transform .18s; }
 .primary-button:hover:not(:disabled) { background: #204a89; transform: translateY(-1px); }
 .primary-button:disabled { opacity: .65; cursor: wait; }
 .primary-button span { color: #e9c35f; font-size: 17px; }
+.google-signin { display: grid; gap: 13px; margin-top: 18px; }
+.auth-divider { display: flex; align-items: center; gap: 11px; color: #9aa2b0; font-size: 11px; }
+.auth-divider span { height: 1px; flex: 1; background: #e7eaf0; }
+.google-button-wrap { display: flex; min-height: 42px; justify-content: center; }
 .switch-auth { margin: 22px 0 0; text-align: center; color: #7b8494; font-size: 12px; }
 .switch-auth a { color: #17396f; font-weight: 750; text-decoration: none; }
 .switch-auth a:hover, .terms a:hover { text-decoration: underline; }

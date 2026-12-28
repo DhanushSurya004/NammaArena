@@ -4,6 +4,9 @@ import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { Tournament } from '../../models/Tournament.js'
 import { Entry } from '../../models/Entry.js'
 import { Match } from '../../models/Match.js'
+import { User } from '../../models/User.js'
+import { emailHtml, sendEmail } from '../../services/email.js'
+import { sendWhatsAppTemplate } from '../../services/whatsapp.js'
 import mongoose from 'mongoose'
 
 const router = Router()
@@ -184,6 +187,23 @@ router.post('/:tournamentId/fixtures/generate', requireAuth, requireRole('organi
         .populate('entryAId', 'name entryType')
         .populate('entryBId', 'name entryType')
         .sort({ roundNumber: 1, matchNumber: 1 })
+      const captains = await User.find({ _id: { $in: approvedEntries.map((entry) => entry.captainId) } }).select('name email phone whatsappOptIn')
+      const matchUrl = `${(process.env.CLIENT_ORIGIN || '').replace(/\/$/, '')}/tournaments/${tournament.id}/matches`
+      await Promise.allSettled(captains.flatMap((captain) => [
+        sendEmail({
+          to: captain.email,
+          subject: `Fixtures are ready: ${tournament.name}`,
+          text: `Fixtures for ${tournament.name} (${tournament.gameName}) are ready. View them at ${matchUrl}`,
+          html: emailHtml('Fixtures are ready', [
+            `Fixtures for ${tournament.name} (${tournament.gameName}) are ready.`,
+          ], { label: 'View fixtures', url: matchUrl }),
+        }).catch((emailError) => console.error('Fixture notification email failed:', emailError.message)),
+        captain.whatsappOptIn && captain.phone ? sendWhatsAppTemplate({
+          to: captain.phone,
+          templateName: process.env.WHATSAPP_FIXTURES_TEMPLATE,
+          parameters: [tournament.name, matchUrl],
+        }).catch((messageError) => console.error('Fixture notification WhatsApp failed:', messageError.message)) : Promise.resolve(),
+      ]))
       return res.status(201).json({ matches: matches.map(safeMatch) })
     } catch (error) {
       await Tournament.updateOne({ _id: tournament.id }, { $set: { fixturesGenerated: false } }).catch(() => {})
@@ -346,6 +366,10 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
 
     const tournament = await Tournament.findOne({ _id: req.params.tournamentId, status: 'registration_open' })
     if (!tournament) return res.status(404).json({ message: 'This tournament is not open for registration.' })
+    const isBgmi = tournament.gameName.toLowerCase().includes('bgmi')
+    if (isBgmi && (result.data.entryType !== 'team' || result.data.members.length < 1 || result.data.members.length > 3)) {
+      return res.status(400).json({ message: 'BGMI teams must have 2–4 players total, including the captain. Enter 1–3 teammates.' })
+    }
     if (await Entry.exists({ tournamentId: tournament.id, captainId: req.user.id })) {
       return res.status(409).json({ message: 'You already have an entry for this tournament.' })
     }
