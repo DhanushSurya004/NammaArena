@@ -1,4 +1,5 @@
 const RESEND_ENDPOINT = 'https://api.resend.com/emails'
+const MAILJET_ENDPOINT = 'https://api.mailjet.com/v3.1/send'
 
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -12,9 +13,51 @@ export function emailHtml(title, paragraphs, action) {
   return `<div style="font-family:Arial,sans-serif;max-width:560px;margin:32px auto;padding:28px;border:1px solid #e4e9f0;border-radius:14px"><p style="color:#b28c2c;font-weight:800">NAMMAARENA</p><h1 style="color:#172a4d;font-size:24px">${escapeHtml(title)}</h1>${body}${button}</div>`
 }
 
+function getSender() {
+  const configured = process.env.EMAIL_FROM
+  if (!configured) throw new Error('EMAIL_FROM is not configured.')
+  const match = configured.match(/^\s*(.*?)\s*<([^<>]+)>\s*$/)
+  const email = (match?.[2] || configured).trim()
+  const name = (match?.[1] || 'NammaArena').trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('EMAIL_FROM must contain a valid sender email address.')
+  return { email, name }
+}
+
+async function sendWithMailjet({ to, subject, html, text }, sender) {
+  const credentials = Buffer.from(`${process.env.MAILJET_API_KEY}:${process.env.MAILJET_SECRET_KEY}`).toString('base64')
+  const response = await fetch(MAILJET_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${credentials}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      Messages: [{
+        From: { Email: sender.email, Name: sender.name },
+        To: [{ Email: to }],
+        Subject: subject,
+        HTMLPart: html,
+        TextPart: text || '',
+      }],
+    }),
+  })
+  const result = await response.json().catch(() => ({}))
+  const message = result.Messages?.[0]
+  if (!response.ok || message?.Status === 'error') {
+    const detail = message?.Errors?.map((error) => error.ErrorMessage).filter(Boolean).join('; ')
+    throw new Error(`Mailjet rejected the email (${response.status}): ${detail || 'unknown error'}`)
+  }
+  return result
+}
+
 export async function sendEmail({ to, subject, html, text }) {
-  if (!process.env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is not configured.')
-  if (!process.env.EMAIL_FROM) throw new Error('EMAIL_FROM is not configured.')
+  const sender = getSender()
+  if (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY) {
+    return sendWithMailjet({ to, subject, html, text }, sender)
+  }
+  if (!process.env.RESEND_API_KEY) {
+    throw new Error('Set MAILJET_API_KEY and MAILJET_SECRET_KEY, or configure RESEND_API_KEY.')
+  }
 
   const response = await fetch(RESEND_ENDPOINT, {
     method: 'POST',

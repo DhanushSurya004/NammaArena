@@ -1,16 +1,17 @@
 # NammaArena email and sign-in provider setup
 
-## Resend email
+## Free Mailjet email
 
-1. Create a Resend account and add a domain you own under **Domains**.
-2. Add the DNS records Resend shows at your domain host, then wait for the domain to verify.
-3. Create an API key with **Sending access** and restrict it to that verified domain.
+1. Create a Mailjet account and stay on the Free plan. It currently includes 200 emails per day and 6,000 per month.
+2. In Mailjet, open **Account settings → Senders & Domains → Add a Sender Address**. Add an email address you can access and confirm Mailjet's verification email.
+3. Open **API Key Management** and copy the public API key and secret key. Keep both private.
 4. In the Vercel project `nammaarena-api`, add these Production variables:
-   - `RESEND_API_KEY` — the API key (keep it server-side; do not use a `VITE_` name).
-   - `EMAIL_FROM` — `NammaArena <noreply@your-verified-domain.com>`.
+   - `MAILJET_API_KEY` — the public API key.
+   - `MAILJET_SECRET_KEY` — the secret API key; keep it server-side and do not use a `VITE_` name.
+   - `EMAIL_FROM` — the verified address in `NammaArena <your-verified-email@example.com>` format.
 5. Redeploy the API. New accounts receive a 6-digit code; entry review and fixture emails use the same sender.
 
-Resend's `onboarding@resend.dev` sender is useful for a limited personal test, but a verified domain is needed for normal delivery to tournament players.
+Mailjet allows sender-address verification without adding a sending domain, but it warns that free email senders such as Gmail can have lower deliverability. For better delivery later, use a domain you own and authenticate it.
 
 ## WhatsApp notifications
 

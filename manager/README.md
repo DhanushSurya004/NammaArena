@@ -44,8 +44,9 @@ Deploy the frontend and API as two Vercel projects from this same GitHub reposit
    - `JWT_SECRET` — a private random string with at least 32 characters.
    - `JWT_EXPIRES_IN` — `30d` so users stay signed in on this device between visits.
    - `CLIENT_ORIGIN` — the exact frontend URL, such as `https://nammaarena.vercel.app`.
-   - `RESEND_API_KEY` — the Resend API key used to send signup verification and tournament emails.
-   - `EMAIL_FROM` — a sender address on a domain verified in Resend, for example `NammaArena <hello@your-domain.com>`.
+   - `MAILJET_API_KEY` and `MAILJET_SECRET_KEY` — Mailjet API credentials for signup verification and tournament emails. The free plan currently allows 200 emails per day and 6,000 per month.
+   - `EMAIL_FROM` — an email sender address verified in Mailjet, for example `NammaArena <your-verified-email@gmail.com>`. Free email addresses can have lower delivery rates.
+   - `RESEND_API_KEY` — optional fallback if Mailjet credentials are unset. Resend's testing sender only reaches the account owner's email until a domain is verified.
    - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` — Meta WhatsApp Cloud API credentials. Leave unset to skip WhatsApp delivery while email notifications still work.
    - `WHATSAPP_API_VERSION` — a supported Graph API version, such as `v23.0`.
    - `WHATSAPP_APPROVAL_TEMPLATE` and `WHATSAPP_FIXTURES_TEMPLATE` — approved `en_US` WhatsApp template names. Their body variables must be `{{1}} entry name, {{2}} tournament name, {{3}} status` for review; and `{{1}} tournament name, {{2}} fixture URL` for fixtures.
