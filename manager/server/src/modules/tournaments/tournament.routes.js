@@ -87,6 +87,27 @@ function safeTournament(tournament, includeJoinCode = false) {
 router.get('/mine', requireAuth, requireRole('organizer'), async (_req, res, next) => {
   try {
     const tournaments = await Tournament.find({ organizerId: _req.user.id }).sort({ createdAt: -1 }).limit(100)
+    for (const tournament of tournaments) {
+      if (tournament.joinCode) continue
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const joinCode = randomBytes(4).toString('hex').toUpperCase()
+        try {
+          const updated = await Tournament.updateOne(
+            { _id: tournament.id, $or: [{ joinCode: { $exists: false } }, { joinCode: null }, { joinCode: '' }] },
+            { $set: { joinCode } },
+          )
+          if (updated.modifiedCount) {
+            tournament.joinCode = joinCode
+            break
+          }
+          const current = await Tournament.findById(tournament.id).select('joinCode')
+          if (current?.joinCode) tournament.joinCode = current.joinCode
+          break
+        } catch (error) {
+          if (error?.code !== 11000 || attempt === 4) throw error
+        }
+      }
+    }
     return res.json({ tournaments: tournaments.map((tournament) => safeTournament(tournament, true)) })
   } catch (error) {
     return next(error)
