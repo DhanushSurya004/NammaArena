@@ -8,6 +8,7 @@ import { User } from '../../models/User.js'
 import { emailHtml, sendEmail } from '../../services/email.js'
 import { sendWhatsAppTemplate } from '../../services/whatsapp.js'
 import mongoose from 'mongoose'
+import { randomBytes } from 'node:crypto'
 
 const router = Router()
 
@@ -17,11 +18,20 @@ const scoreFieldSchema = z.object({
   type: z.enum(['number', 'text']),
 }).strict()
 
+const logoDataSchema = z.union([
+  z.literal(''),
+  z.string().max(1500000).regex(/^data:image\/(?:png|jpeg|webp);base64,/i, 'Upload a PNG, JPG, or WebP image.'),
+])
+
 const createSchema = z.object({
   name: z.string().trim().min(3).max(100),
   category: z.enum(['sport', 'esport']),
   gameName: z.string().trim().min(2).max(60),
+  logoData: logoDataSchema.optional(),
   format: z.enum(['league', 'knockout']),
+  participationMode: z.enum(['solo', 'team']),
+  playingTeamSize: z.number().int().min(1).max(30),
+  rosterSize: z.number().int().min(1).max(50),
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   venue: z.string().trim().min(2).max(120),
@@ -38,19 +48,30 @@ const createSchema = z.object({
   if (data.endDate < data.startDate) {
     context.addIssue({ code: 'custom', path: ['endDate'], message: 'End date must be on or after the start date.' })
   }
+  if (data.participationMode === 'solo' && (data.playingTeamSize !== 1 || data.rosterSize !== 1)) {
+    context.addIssue({ code: 'custom', path: ['participationMode'], message: 'Solo tournaments use one player and a roster size of one.' })
+  }
+  if (data.participationMode === 'team' && (data.playingTeamSize < 2 || data.rosterSize < data.playingTeamSize)) {
+    context.addIssue({ code: 'custom', path: ['rosterSize'], message: 'Team roster size must be at least the playing team size.' })
+  }
   const keys = data.scoringConfig.fields.map((field) => field.key.toLowerCase())
   if (new Set(keys).size !== keys.length) {
     context.addIssue({ code: 'custom', path: ['scoringConfig', 'fields'], message: 'Score field names must be unique.' })
   }
 })
 
-function safeTournament(tournament) {
+function safeTournament(tournament, includeJoinCode = false) {
   return {
     id: tournament.id,
     name: tournament.name,
     category: tournament.category,
     gameName: tournament.gameName,
+    logoData: tournament.logoData || '',
     format: tournament.format,
+    ...(includeJoinCode ? { joinCode: tournament.joinCode } : {}),
+    participationMode: tournament.participationMode || (tournament.playersPerTeam > 1 ? 'team' : 'solo'),
+    playingTeamSize: tournament.playingTeamSize ?? tournament.playersPerTeam ?? 1,
+    rosterSize: tournament.rosterSize ?? tournament.playersPerTeam ?? 1,
     startDate: tournament.startDate,
     endDate: tournament.endDate,
     venue: tournament.venue,
@@ -66,16 +87,23 @@ function safeTournament(tournament) {
 router.get('/mine', requireAuth, requireRole('organizer'), async (_req, res, next) => {
   try {
     const tournaments = await Tournament.find({ organizerId: _req.user.id }).sort({ createdAt: -1 }).limit(100)
-    return res.json({ tournaments: tournaments.map(safeTournament) })
+    return res.json({ tournaments: tournaments.map((tournament) => safeTournament(tournament, true)) })
   } catch (error) {
     return next(error)
   }
 })
 
-router.get('/open', async (_req, res, next) => {
+router.post('/lookup', requireAuth, requireRole('captain'), async (req, res, next) => {
   try {
-    const tournaments = await Tournament.find({ status: 'registration_open' }).sort({ startDate: 1 }).limit(100)
-    return res.json({ tournaments: tournaments.map(safeTournament) })
+    const body = z.object({ joinCode: z.string().trim().length(8).regex(/^[A-Z0-9]+$/i) }).strict().safeParse(req.body)
+    if (!body.success) return res.status(400).json({ message: 'Enter the 8-character tournament code.' })
+    const tournament = await Tournament.findOne({ joinCode: body.data.joinCode.toUpperCase(), status: 'registration_open' })
+    if (!tournament) return res.status(404).json({ message: 'No open tournament was found for that code.' })
+    const isTeamTournament = tournament.participationMode ? tournament.participationMode === 'team' : tournament.playersPerTeam > 1
+    const teams = isTeamTournament
+      ? await Entry.find({ tournamentId: tournament.id, entryType: 'team', status: { $in: ['pending', 'approved'] } }).select('name teamLogoData').sort({ createdAt: 1 }).limit(512)
+      : []
+    return res.json({ tournament: { ...safeTournament(tournament), teams: teams.map((team) => ({ id: team.id, name: team.name, logoData: team.teamLogoData || '' })) } })
   } catch (error) {
     return next(error)
   }
@@ -84,7 +112,24 @@ router.get('/open', async (_req, res, next) => {
 router.get('/public', async (_req, res, next) => {
   try {
     const tournaments = await Tournament.find({ status: { $in: ['registration_open', 'in_progress', 'completed'] } }).sort({ startDate: 1 }).limit(100)
-    return res.json({ tournaments: tournaments.map(safeTournament) })
+    const teamTournamentIds = tournaments
+      .filter((tournament) => (tournament.participationMode || (tournament.playersPerTeam > 1 ? 'team' : 'solo')) === 'team')
+      .map((tournament) => tournament.id)
+    const teamEntries = teamTournamentIds.length
+      ? await Entry.find({ tournamentId: { $in: teamTournamentIds }, entryType: 'team', status: 'approved' })
+        .select('tournamentId name teamLogoData').sort({ createdAt: 1 }).limit(512)
+      : []
+    const teamsByTournament = new Map()
+    for (const team of teamEntries) {
+      const key = String(team.tournamentId)
+      const teams = teamsByTournament.get(key) || []
+      teams.push({ id: team.id, name: team.name, logoData: team.teamLogoData || '' })
+      teamsByTournament.set(key, teams)
+    }
+    return res.json({ tournaments: tournaments.map((tournament) => ({
+      ...safeTournament(tournament),
+      ...(teamTournamentIds.includes(tournament.id) ? { teams: teamsByTournament.get(tournament.id) || [] } : {}),
+    })) })
   } catch (error) {
     return next(error)
   }
@@ -339,6 +384,12 @@ router.patch('/:tournamentId/registration-status', requireAuth, requireRole('org
     if (!['draft', 'registration_open'].includes(tournament.status)) {
       return res.status(409).json({ message: 'Registration cannot be changed after the tournament starts.' })
     }
+    if (!tournament.joinCode) tournament.joinCode = randomBytes(4).toString('hex').toUpperCase()
+    if (!tournament.participationMode) {
+      tournament.participationMode = tournament.playersPerTeam > 1 ? 'team' : 'solo'
+      tournament.playingTeamSize = tournament.playersPerTeam ?? 1
+      tournament.rosterSize = tournament.playersPerTeam ?? 1
+    }
     tournament.status = body.data.status
     await tournament.save()
     return res.json({ tournament: safeTournament(tournament) })
@@ -350,7 +401,16 @@ router.patch('/:tournamentId/registration-status', requireAuth, requireRole('org
 const entrySchema = z.object({
   entryType: z.enum(['team', 'solo']),
   name: z.string().trim().min(2).max(80),
-  members: z.array(z.string().trim().min(2).max(80)).max(30).default([]),
+  teamLogoData: logoDataSchema.optional(),
+  playerRole: z.string().trim().min(2).max(40).optional(),
+  gamePlayerName: z.string().trim().min(2).max(80).optional(),
+  gamePlayerId: z.string().trim().min(1).max(80).optional(),
+  members: z.array(z.object({
+    name: z.string().trim().min(2).max(80),
+    role: z.string().trim().min(2).max(40).optional(),
+    gamePlayerName: z.string().trim().min(2).max(80).optional(),
+    gamePlayerId: z.string().trim().min(1).max(80).optional(),
+  }).strict()).max(49).default([]),
 }).strict().superRefine((data, context) => {
   if (data.entryType === 'team' && data.members.length === 0) {
     context.addIssue({ code: 'custom', path: ['members'], message: 'Add at least one team member.' })
@@ -366,9 +426,23 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
 
     const tournament = await Tournament.findOne({ _id: req.params.tournamentId, status: 'registration_open' })
     if (!tournament) return res.status(404).json({ message: 'This tournament is not open for registration.' })
-    const isBgmi = tournament.gameName.toLowerCase().includes('bgmi')
-    if (isBgmi && (result.data.entryType !== 'team' || result.data.members.length < 1 || result.data.members.length > 3)) {
-      return res.status(400).json({ message: 'BGMI teams must have 2–4 players total, including the captain. Enter 1–3 teammates.' })
+    const participationMode = tournament.participationMode || (tournament.playersPerTeam > 1 ? 'team' : 'solo')
+    const rosterSize = tournament.rosterSize ?? tournament.playersPerTeam ?? 1
+    if (participationMode === 'solo' && (result.data.entryType !== 'solo' || result.data.members.length !== 0)) {
+      return res.status(400).json({ message: 'This tournament accepts solo players only.' })
+    }
+    if (participationMode === 'team' && (result.data.entryType !== 'team' || result.data.members.length !== rosterSize - 1)) {
+      return res.status(400).json({ message: `Add exactly ${rosterSize - 1} other roster member${rosterSize === 2 ? '' : 's'}. The captain counts as one player.` })
+    }
+    if (participationMode === 'team') {
+    const names = [req.user.name, ...result.data.members.map((member) => member.name)].map((name) => name.trim().toLowerCase())
+      if (new Set(names).size !== names.length) return res.status(400).json({ message: 'Each roster member name must be unique, including the captain.' })
+    }
+    if (tournament.category === 'sport' && (!result.data.playerRole || result.data.members.some((member) => !member.role))) {
+      return res.status(400).json({ message: 'Select a sport role for the captain and every squad member.' })
+    }
+    if (tournament.category === 'esport' && (!result.data.gamePlayerName || !result.data.gamePlayerId || result.data.members.some((member) => !member.gamePlayerName || !member.gamePlayerId))) {
+      return res.status(400).json({ message: 'Enter the in-game name and game ID for the captain and every squad member.' })
     }
     if (await Entry.exists({ tournamentId: tournament.id, captainId: req.user.id })) {
       return res.status(409).json({ message: 'You already have an entry for this tournament.' })
@@ -388,11 +462,21 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
 
     const entry = await Entry.create({
       ...result.data,
-      members: result.data.members.map((name) => ({ name })),
+      members: result.data.members,
       tournamentId: tournament.id,
       captainId: req.user.id,
     })
-    return res.status(201).json({ entry: { id: entry.id, name: entry.name, entryType: entry.entryType, members: entry.members, status: entry.status } })
+    return res.status(201).json({ entry: {
+      id: entry.id,
+      name: entry.name,
+      entryType: entry.entryType,
+      teamLogoData: entry.teamLogoData || '',
+      playerRole: entry.playerRole || '',
+      gamePlayerName: entry.gamePlayerName || '',
+      gamePlayerId: entry.gamePlayerId || '',
+      members: entry.members.map((member) => ({ name: member.name, role: member.role || '', gamePlayerName: member.gamePlayerName || '', gamePlayerId: member.gamePlayerId || '' })),
+      status: entry.status,
+    } })
   } catch (error) {
     if (reservedTournamentId) await Tournament.updateOne({ _id: reservedTournamentId, reservedEntries: { $gt: 0 } }, { $inc: { reservedEntries: -1 } }).catch(() => {})
     if (error?.code === 11000) return res.status(409).json({ message: 'You already have an entry for this tournament.' })
@@ -410,12 +494,13 @@ router.post('/', requireAuth, requireRole('organizer'), async (req, res, next) =
     const data = result.data
     const tournament = await Tournament.create({
       ...data,
+      joinCode: randomBytes(4).toString('hex').toUpperCase(),
       startDate: new Date(`${data.startDate}T00:00:00.000Z`),
       endDate: new Date(`${data.endDate}T23:59:59.999Z`),
       organizerId: req.user.id,
       status: 'draft',
     })
-    return res.status(201).json({ tournament: safeTournament(tournament) })
+    return res.status(201).json({ tournament: safeTournament(tournament, true) })
   } catch (error) {
     return next(error)
   }

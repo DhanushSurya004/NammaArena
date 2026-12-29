@@ -164,6 +164,11 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
 .secondary-button span { color: #bd9136; font-size: 15px; }
 .tournament-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
 .tournament-card { padding: 20px; border: 1px solid #e5eaf1; border-radius: 13px; background: #fff; box-shadow: 0 8px 25px #1b315507; }
+.tournament-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.game-logo { display: inline-grid; width: 43px; height: 43px; flex: 0 0 auto; place-items: center; overflow: hidden; border: 1px solid #e5eaf1; border-radius: 11px; color: #294975; background: linear-gradient(145deg, #f5f8fc, #edf2f8); }
+.game-logo > span { font-size: 22px; line-height: 1; }
+.game-logo img { width: 100%; height: 100%; object-fit: cover; }
+.entry-team-logo { width: 46px; height: 46px; border-radius: 12px; }
 .tournament-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .category-tag, .status-tag { padding: 5px 8px; border-radius: 5px; font-size: 8px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; }
 .category-tag.sport { color: #225583; background: #eaf3fc; }
@@ -177,6 +182,15 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
 .tournament-game span { padding: 0 4px; color: #c29942; }
 .tournament-meta { display: grid; gap: 9px; margin: 21px 0 16px; color: #52627d; font-size: 11px; }
 .tournament-card-bottom { display: flex; justify-content: space-between; gap: 12px; padding-top: 13px; border-top: 1px solid #edf0f4; color: #8a95a5; font-size: 9px; }
+.join-code-display { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; padding: 11px 12px; border: 1px dashed #d7e0ec; border-radius: 8px; background: #f8faff; }
+.join-code-display span { color: #8290a5; font-size: 8px; font-weight: 800; letter-spacing: .8px; }
+.join-code-display strong { color: #1c447e; font-size: 14px; letter-spacing: 1.6px; }
+.join-code-form { display: grid; gap: 8px; max-width: 520px; margin: 0 0 24px; padding: 17px; border: 1px solid #e5eaf1; border-radius: 12px; background: #fff; }
+.join-code-form > div { display: flex; gap: 9px; }
+.join-code-form input { min-width: 0; height: 42px; flex: 1; padding: 0 12px; border: 1px solid #dce3ed; border-radius: 8px; color: #1b3153; font: inherit; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; }
+.join-code-form input:focus { border-color: #315c9b; outline: 3px solid #315c9b20; }
+.join-code-form .primary-button { width: auto; min-height: 42px; padding: 0 14px; white-space: nowrap; }
+.team-size-note { margin: 0 0 4px; padding: 12px 14px; border-radius: 8px; color: #445978; background: #f3f6fb; font-size: 11px; line-height: 1.6; }
 .workspace-error { margin: 0 0 14px; }
 .loading-ring { width: 19px; height: 19px; margin-bottom: 13px; border: 2px solid #dce4f0; border-top-color: #c39a3d; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -247,6 +261,15 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
 .player-section-heading p { margin: 0; color: #8b95a5; font-size: 10px; }
 .count-pill { display: grid; min-width: 29px; height: 27px; place-items: center; padding: 0 8px; border-radius: 99px; color: #31527d; background: #eaf0f8; font-size: 10px; font-weight: 800; }
 .player-card-action { display: flex; justify-content: flex-end; margin-top: 14px; }
+.registered-team-list { display: grid; gap: 8px; margin-top: 14px; padding: 12px; border: 1px solid #e9edf3; border-radius: 9px; background: #fbfcfe; }
+.registered-team-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.registered-team-list-heading h3 { margin: 0; color: #38506f; font-size: 10px; }
+.registered-team-list-heading span, .registered-team-list > p { margin: 0; color: #8995a5; font-size: 8px; }
+.registered-team-row { display: flex; min-width: 0; align-items: center; gap: 8px; padding-top: 7px; border-top: 1px solid #eef1f5; }
+.registered-team-row .game-logo { width: 30px; height: 30px; border-radius: 8px; }
+.registered-team-row .game-logo > span { font-size: 15px; }
+.registered-team-row strong { overflow: hidden; color: #2d4568; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.registration-card-status { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .player-card-action .secondary-button { min-height: 35px; font-size: 9px; }
 .compact-empty { min-height: 225px; }
 .my-entries-section { padding-top: 27px; border-top: 1px solid #e5eaf1; }
@@ -260,7 +283,24 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
 .no-entries-copy { margin: 0; padding: 16px; border: 1px solid #e5eaf1; border-radius: 10px; background: #fff; }
 .application-panel { max-width: 590px; margin: 0 auto; }
 .application-form { display: grid; gap: 16px; padding: 22px; border: 1px solid #e5eaf1; border-radius: 14px; background: #fff; }
+.roster-editor { display: grid; width: 100%; gap: 12px; padding: 14px; border: 1px solid #e7ebf2; border-radius: 10px; background: #fbfcfe; }
+.captain-roster-card { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid #e6ebf2; border-radius: 8px; background: #fff; }
+.captain-roster-card span { color: #8995a7; font-size: 8px; font-weight: 800; letter-spacing: .7px; }
+.captain-roster-card strong { color: #2c456b; font-size: 11px; }
+.captain-roster-card small { color: #8b95a5; font-size: 9px; }
+.logo-upload-field { display: grid; gap: 8px; }
+.logo-upload-controls { display: flex; align-items: center; gap: 11px; }
+.logo-upload-button { position: relative; display: inline-flex; min-height: 35px; align-items: center; padding: 0 12px; cursor: pointer; }
+.logo-upload-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.player-game-id-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.roster-player-list { display: grid; gap: 10px; }
+.roster-player-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: #465a78; font-size: 10px; }
+.roster-player-list-heading span { color: #919bab; font-size: 8px; }
+.roster-player-fields { display: grid; gap: 9px; padding: 11px; border: 1px solid #e9edf3; border-radius: 9px; background: #fff; }
+.roster-player-fields > strong { color: #425875; font-size: 9px; }
 .application-form textarea { width: 100%; min-height: 100px; padding: 11px 13px; resize: vertical; border: 1px solid #e3e7ee; border-radius: 9px; outline: none; color: #1e2d49; background: #fff; font: inherit; font-size: 12px; line-height: 1.5; }
+.roster-editor textarea { width: 100%; min-height: 100px; padding: 11px 13px; resize: vertical; border: 1px solid #e3e7ee; border-radius: 9px; outline: none; color: #1e2d49; background: #fff; font: inherit; font-size: 12px; line-height: 1.5; }
+.roster-editor textarea:focus { border-color: #315caa; box-shadow: 0 0 0 3px #315caa18; }
 .application-form textarea:focus { border-color: #315caa; box-shadow: 0 0 0 3px #315caa18; }
 .field-hint { color: #99a2b1; font-size: 9px; font-weight: 500; }
 .application-form .form-actions { margin-top: 5px; }
@@ -385,6 +425,7 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
   .entry-card { align-items: flex-start; flex-direction: column; }
   .entry-review-actions { width: 100%; justify-content: flex-end; }
   .application-form { padding: 17px; }
+  .player-game-id-fields { grid-template-columns: 1fr; }
   .my-entry-card { align-items: flex-start; }
   .my-entry-links { align-items: flex-end; flex-direction: column; gap: 6px; }
   .match-centre-layout { grid-template-columns: 1fr; }

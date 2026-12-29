@@ -9,19 +9,42 @@ import { sendWhatsAppTemplate } from '../../services/whatsapp.js'
 
 const router = Router()
 
+const logoDataSchema = z.union([
+  z.literal(''),
+  z.string().max(1500000).regex(/^data:image\/(?:png|jpeg|webp);base64,/i, 'Upload a PNG, JPG, or WebP image.'),
+])
+
 function safeEntry(entry) {
   return {
     id: entry.id,
     name: entry.name,
     entryType: entry.entryType,
-    members: entry.members.map((member) => member.name),
+    teamLogoData: entry.teamLogoData || '',
+    playerRole: entry.playerRole || '',
+    gamePlayerName: entry.gamePlayerName || '',
+    gamePlayerId: entry.gamePlayerId || '',
+    members: entry.members.map((member) => ({
+      name: member.name,
+      role: member.role || '',
+      gamePlayerName: member.gamePlayerName || '',
+      gamePlayerId: member.gamePlayerId || '',
+    })),
     status: entry.status,
     createdAt: entry.createdAt,
     captain: entry.captainId?.name
       ? { id: entry.captainId.id, name: entry.captainId.name, email: entry.captainId.email }
       : undefined,
     tournament: entry.tournamentId?.name
-      ? { id: entry.tournamentId.id, name: entry.tournamentId.name, gameName: entry.tournamentId.gameName, status: entry.tournamentId.status }
+      ? {
+          id: entry.tournamentId.id,
+          name: entry.tournamentId.name,
+          gameName: entry.tournamentId.gameName,
+          category: entry.tournamentId.category,
+          status: entry.tournamentId.status,
+          participationMode: entry.tournamentId.participationMode || (entry.tournamentId.playersPerTeam > 1 ? 'team' : 'solo'),
+          playingTeamSize: entry.tournamentId.playingTeamSize ?? entry.tournamentId.playersPerTeam ?? 1,
+          rosterSize: entry.tournamentId.rosterSize ?? entry.tournamentId.playersPerTeam ?? 1,
+        }
       : undefined,
   }
 }
@@ -67,7 +90,7 @@ async function sendReviewNotifications(entry) {
 router.get('/mine', requireAuth, requireRole('captain'), async (req, res, next) => {
   try {
     const entries = await Entry.find({ captainId: req.user.id })
-      .populate('tournamentId', 'name gameName status')
+      .populate('tournamentId', 'name gameName category status participationMode playingTeamSize rosterSize playersPerTeam')
       .sort({ createdAt: -1 }).limit(100)
     return res.json({ entries: entries.map(safeEntry) })
   } catch (error) {
@@ -84,6 +107,57 @@ router.get('/tournament/:tournamentId', requireAuth, requireRole('organizer'), a
       .populate('captainId', 'name email')
       .sort({ status: 1, createdAt: 1 }).limit(512)
     return res.json({ entries: entries.map(safeEntry) })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+router.patch('/:entryId/roster', requireAuth, async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.entryId)) return res.status(400).json({ message: 'Entry ID is invalid.' })
+    const activeRole = req.get('x-active-role')
+    if (!['captain', 'organizer'].includes(activeRole) || !req.user.roles.includes(activeRole)) {
+      return res.status(403).json({ message: 'Switch to player or organizer mode to edit this roster.' })
+    }
+    const body = z.object({
+      teamLogoData: logoDataSchema.optional(),
+      members: z.array(z.object({
+        name: z.string().trim().min(2).max(80),
+        role: z.string().trim().min(2).max(40).optional(),
+        gamePlayerName: z.string().trim().min(2).max(80).optional(),
+        gamePlayerId: z.string().trim().min(1).max(80).optional(),
+      }).strict()).max(49),
+    }).strict().safeParse(req.body)
+    if (!body.success) return res.status(400).json({ message: 'Enter valid names for the team roster.' })
+
+    const entry = await Entry.findById(req.params.entryId)
+      .populate('captainId', 'name email')
+      .populate('tournamentId', 'name gameName category organizerId status participationMode playingTeamSize rosterSize playersPerTeam')
+    if (!entry?.tournamentId) return res.status(404).json({ message: 'Registration not found.' })
+    const isCaptain = activeRole === 'captain' && String(entry.captainId?._id) === req.user.id
+    const isOrganizer = activeRole === 'organizer' && String(entry.tournamentId.organizerId) === req.user.id
+    if (!isCaptain && !isOrganizer) return res.status(404).json({ message: 'Registration not found.' })
+    if (entry.entryType !== 'team' || entry.status === 'rejected' || entry.tournamentId.status === 'completed') {
+      return res.status(409).json({ message: 'This team roster can no longer be edited.' })
+    }
+
+    const rosterSize = entry.tournamentId.rosterSize ?? entry.tournamentId.playersPerTeam ?? 1
+    if (body.data.members.length !== rosterSize - 1) {
+      return res.status(400).json({ message: `Enter exactly ${rosterSize - 1} teammate names. The captain counts toward the ${rosterSize}-player roster.` })
+    }
+    const allNames = [entry.captainId?.name, ...body.data.members.map((member) => member.name)].filter(Boolean).map((name) => name.trim().toLowerCase())
+    if (new Set(allNames).size !== allNames.length) return res.status(400).json({ message: 'Each roster member name must be unique, including the captain.' })
+    if (entry.tournamentId.category === 'sport' && body.data.members.some((member) => !member.role)) {
+      return res.status(400).json({ message: 'Select a sport role for every squad member.' })
+    }
+    if (entry.tournamentId.category === 'esport' && body.data.members.some((member) => !member.gamePlayerName || !member.gamePlayerId)) {
+      return res.status(400).json({ message: 'Enter the in-game name and game ID for every squad member.' })
+    }
+
+    entry.members = body.data.members
+    if (body.data.teamLogoData !== undefined) entry.teamLogoData = body.data.teamLogoData
+    await entry.save()
+    return res.json({ entry: safeEntry(entry) })
   } catch (error) {
     return next(error)
   }

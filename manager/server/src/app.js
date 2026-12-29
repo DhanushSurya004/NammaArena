@@ -13,7 +13,7 @@ const app = express()
 app.disable('x-powered-by')
 app.use(helmet())
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }))
-app.use(express.json({ limit: '20kb' }))
+app.use(express.json({ limit: '4mb' }))
 app.use('/api/auth', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 30,

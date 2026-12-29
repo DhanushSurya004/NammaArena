@@ -22,6 +22,64 @@ function Brand({ compact = false, to = '/login' }) {
   )
 }
 
+function gameGlyph(gameName, category = 'sport') {
+  const game = (gameName || '').toLowerCase()
+  if (game.includes('cricket')) return '🏏'
+  if (game.includes('football') || game.includes('fc mobile') || game.includes('efootball')) return '⚽'
+  if (game.includes('kabaddi')) return '🤼'
+  if (game.includes('volleyball')) return '🏐'
+  if (game.includes('badminton')) return '🏸'
+  if (game.includes('chess')) return '♟'
+  if (game.includes('carrom')) return '🎯'
+  if (game.includes('basketball')) return '🏀'
+  if (game.includes('hockey')) return '🏑'
+  if (game.includes('tennis')) return '🎾'
+  return category === 'esport' ? '🎮' : '🏆'
+}
+
+function GameLogo({ gameName, category, image, className = '' }) {
+  return <span className={`game-logo ${className}`} aria-label={`${gameName} logo`}>
+    {image ? <img src={image} alt="" /> : <span aria-hidden="true">{gameGlyph(gameName, category)}</span>}
+  </span>
+}
+
+async function compressLogo(file) {
+  if (!file?.type?.startsWith('image/')) throw new Error('Choose an image file.')
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = objectUrl
+    await image.decode()
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/webp', 0.82)
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
+function LogoUpload({ label, value, gameName, category, onChange }) {
+  const [error, setError] = useState('')
+  async function chooseFile(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      const logoData = await compressLogo(file)
+      onChange(logoData)
+      setError('')
+    } catch (uploadError) {
+      setError(uploadError.message || 'Could not read that image.')
+    } finally {
+      event.target.value = ''
+    }
+  }
+
+  return <div className="logo-upload-field"><span className="field-label">{label}</span><div className="logo-upload-controls"><GameLogo gameName={gameName} category={category} image={value} /><label className="secondary-button logo-upload-button">{value ? 'Change logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseFile} /></label>{value && <button type="button" className="text-action" onClick={() => { onChange(''); setError('') }}>Remove</button>}</div><span className="field-hint">Optional. If you skip it, NammaArena shows a {gameName} game mark.</span>{error && <span className="form-error">{error}</span>}</div>
+}
+
 const emptyForm = { name: '', email: '', password: '', phone: '', whatsappOptIn: false }
 
 function AuthPage({ mode }) {
@@ -243,6 +301,19 @@ const GAME_OPTIONS = {
   esport: ['BGMI', 'FC Mobile', 'Real Cricket', 'Free Fire', 'Valorant', 'eFootball'],
 }
 
+function sportRoles(gameName) {
+  const game = (gameName || '').toLowerCase()
+  if (game.includes('cricket')) return ['Batter', 'Bowler', 'All-rounder', 'Wicketkeeper']
+  if (game.includes('football')) return ['Goalkeeper', 'Defender', 'Midfielder', 'Forward']
+  if (game.includes('kabaddi')) return ['Raider', 'Defender', 'All-rounder']
+  if (game.includes('volleyball')) return ['Setter', 'Outside hitter', 'Middle blocker', 'Opposite hitter', 'Libero']
+  if (game.includes('badminton')) return ['Singles player', 'Doubles player']
+  if (game.includes('basketball')) return ['Point guard', 'Shooting guard', 'Small forward', 'Power forward', 'Center']
+  if (game.includes('hockey')) return ['Goalkeeper', 'Defender', 'Midfielder', 'Forward']
+  if (game.includes('tennis')) return ['Singles player', 'Doubles player']
+  return ['Player']
+}
+
 function createScoreDefaults(gameName) {
   const normalized = gameName.toLowerCase()
   if (normalized.includes('cricket')) return { unit: 'runs', fields: [{ key: 'runs', label: 'Runs', type: 'number' }, { key: 'wickets', label: 'Wickets', type: 'number' }, { key: 'overs', label: 'Overs', type: 'number' }] }
@@ -256,8 +327,9 @@ function createScoreDefaults(gameName) {
 
 function TournamentForm({ onCancel, onCreated }) {
   const [form, setForm] = useState({
-    name: '', category: 'sport', gameName: 'Cricket', customGame: '', format: 'league',
+    name: '', category: 'sport', gameName: 'Cricket', customGame: '', logoData: '', format: 'league',
     startDate: '', endDate: '', venue: '', maxEntries: 16,
+    participationMode: 'team', playingTeamSize: 11, rosterSize: 15,
     scoringConfig: { ...createScoreDefaults('Cricket'), winPoints: 3, drawPoints: 1, lossPoints: 0, tieBreakers: ['points', 'scoreDifference', 'scoreFor'] },
   })
   const [error, setError] = useState('')
@@ -300,7 +372,11 @@ function TournamentForm({ onCancel, onCreated }) {
           name: form.name,
           category: form.category,
           gameName,
+          logoData: form.logoData,
           format: form.format,
+          participationMode: form.participationMode,
+          playingTeamSize: form.participationMode === 'solo' ? 1 : Number(form.playingTeamSize),
+          rosterSize: form.participationMode === 'solo' ? 1 : Number(form.rosterSize),
           startDate: form.startDate,
           endDate: form.endDate,
           venue: form.venue,
@@ -325,8 +401,14 @@ function TournamentForm({ onCancel, onCreated }) {
           <label className="field-label">Category<select value={form.category} onChange={(event) => updateGame(event.target.value, GAME_OPTIONS[event.target.value][0])}><option value="sport">Sport</option><option value="esport">Esport</option></select></label>
           <label className="field-label">Sport or game<select value={isCustomGame ? '__custom__' : form.gameName} onChange={(event) => updateGame(form.category, event.target.value)}>{gameOptions.map((game) => <option key={game} value={game}>{game}</option>)}<option value="__custom__">Other / add a game</option></select></label>
           {isCustomGame && <label className="field-label field-span-two">Custom sport or game name<input required minLength="2" maxLength="60" value={form.customGame} onChange={(event) => setForm({ ...form, customGame: event.target.value })} placeholder="Enter any sport or esports title" /></label>}
+          <LogoUpload label="Tournament logo" value={form.logoData} gameName={isCustomGame ? form.customGame || 'Custom game' : form.gameName} category={form.category} onChange={(logoData) => setForm({ ...form, logoData })} />
           <label className="field-label">Tournament format<select value={form.format} onChange={(event) => setForm({ ...form, format: event.target.value })}><option value="league">League</option><option value="knockout">Knockout</option></select></label>
-          <label className="field-label">Maximum teams / players<input type="number" min="2" max="512" required value={form.maxEntries} onChange={(event) => setForm({ ...form, maxEntries: event.target.value })} /></label>
+          <label className="field-label">Entry type<select value={form.participationMode} onChange={(event) => setForm({ ...form, participationMode: event.target.value })}><option value="team">Team tournament</option><option value="solo">Solo tournament</option></select><span className="field-hint">You choose whether players register as teams or individually.</span></label>
+          {form.participationMode === 'team' && <>
+            <label className="field-label">Playing team size<input type="number" min="2" max="30" required value={form.playingTeamSize} onChange={(event) => setForm({ ...form, playingTeamSize: event.target.value === '' ? '' : Number(event.target.value) })} placeholder="e.g. 11 for cricket, 5 for basketball" /><span className="field-hint">Players on the field at one time. Set the number you want for this game.</span></label>
+            <label className="field-label">Full roster / squad size<input type="number" min={form.playingTeamSize || 2} max="50" required value={form.rosterSize} onChange={(event) => setForm({ ...form, rosterSize: event.target.value === '' ? '' : Number(event.target.value) })} placeholder="e.g. 15 for cricket" /><span className="field-hint">Includes the captain and substitutes. Must be at least the playing team size.</span></label>
+          </>}
+          <label className="field-label">Maximum {form.participationMode === 'team' ? 'teams' : 'players'}<input type="number" min="2" max="512" required value={form.maxEntries} onChange={(event) => setForm({ ...form, maxEntries: event.target.value })} /></label>
         </div>
       </div>
       <div className="form-section"><div className="form-section-title"><span>02</span><div><h2>When and where</h2><p>Set the dates and venue for your tournament.</p></div></div>
@@ -402,7 +484,7 @@ function OrganizerWorkspace({ user, signOut, onSwitchMode }) {
         <section className="workspace-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> ORGANIZER WORKSPACE</span><h1>Your tournaments</h1><p>Set up a tournament and bring every kind of game into the arena.</p></div><button className="primary-button create-button" onClick={() => setCreating(true)}><span className="button-plus">+</span> Create tournament</button></section>
         <div className="workspace-stats"><div><span>ALL TOURNAMENTS</span><strong>{tournaments.length}</strong></div><div><span>DRAFTS</span><strong>{tournaments.filter((item) => item.status === 'draft').length}</strong></div><div><span>SPORTS + ESPORTS</span><strong>{new Set(tournaments.map((item) => item.category)).size || 0}</strong></div></div>
         {error && <p className="form-error workspace-error" role="alert">{error}</p>}
-        {loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : tournaments.length ? <div className="tournament-grid">{tournaments.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span></div><div className="tournament-card-bottom"><span>{item.reservedEntries || 0} / {item.maxEntries} entries</span><span>Score: {item.scoringConfig.unit}</span></div><div className="tournament-actions"><button className="text-action" onClick={() => setReviewing(item)}>Review entries</button>{item.fixturesGenerated ? <button className="secondary-button" onClick={() => setViewingTournament(item)}>View matches</button> : <><button className="secondary-button" disabled={busyId === item.id || item.status === 'registration_open'} onClick={() => generateFixtures(item)}>{busyId === item.id ? 'Generating…' : 'Generate fixtures'}</button>{['draft', 'registration_open'].includes(item.status) && <button className="secondary-button" disabled={busyId === item.id} onClick={() => changeRegistration(item)}>{busyId === item.id ? 'Saving…' : item.status === 'registration_open' ? 'Close registration' : 'Open registration'}</button>}</>}</div></article>)}</div> : <section className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">YOUR NEXT CHAMPION STARTS HERE</span><h2>No tournaments yet</h2><p>Create your first sports or esports tournament. Set scoring rules that fit the game.</p><button className="secondary-button" onClick={() => setCreating(true)}>Create your first tournament <span>↗</span></button></section>}
+        {loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : tournaments.length ? <div className="tournament-grid">{tournaments.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-heading"><GameLogo gameName={item.gameName} category={item.category} image={item.logoData} /><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span><span>{item.participationMode === 'solo' ? 'Solo tournament' : `Playing ${item.playingTeamSize} · Squad ${item.rosterSize}`}</span></div><div className="join-code-display"><span>PLAYER JOIN CODE</span><strong>{item.joinCode || 'Create a new tournament for a code'}</strong></div><div className="tournament-card-bottom"><span>{item.reservedEntries || 0} / {item.maxEntries} entries</span><span>Score: {item.scoringConfig.unit}</span></div><div className="tournament-actions"><button className="text-action" onClick={() => setReviewing(item)}>Review entries</button>{item.fixturesGenerated ? <button className="secondary-button" onClick={() => setViewingTournament(item)}>View matches</button> : <><button className="secondary-button" disabled={busyId === item.id || item.status === 'registration_open'} onClick={() => generateFixtures(item)}>{busyId === item.id ? 'Generating…' : 'Generate fixtures'}</button>{['draft', 'registration_open'].includes(item.status) && <button className="secondary-button" disabled={busyId === item.id} onClick={() => changeRegistration(item)}>{busyId === item.id ? 'Saving…' : item.status === 'registration_open' ? 'Close registration' : 'Open registration'}</button>}</>}</div></article>)}</div> : <section className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">YOUR NEXT CHAMPION STARTS HERE</span><h2>No tournaments yet</h2><p>Create your first sports or esports tournament. Set scoring rules that fit the game.</p><button className="secondary-button" onClick={() => setCreating(true)}>Create your first tournament <span>↗</span></button></section>}
       </>}
     </div>
   </main>
@@ -414,6 +496,7 @@ function EntryReview({ tournament, onBack }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busyId, setBusyId] = useState('')
+  const [editingEntryId, setEditingEntryId] = useState('')
 
   useEffect(() => {
     apiRequest(`/entries/tournament/${tournament.id}`).then((data) => setEntries(data.entries)).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false))
@@ -448,24 +531,85 @@ function EntryReview({ tournament, onBack }) {
     }
   }
 
-  return <section className="review-panel"><button className="back-link" type="button" onClick={onBack}>← Back to tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> REGISTRATION REVIEW</span><h1>{tournament.name}</h1><p>Review team and solo player requests for {tournament.gameName}.</p></div><span className={`status-tag ${tournament.status}`}>{tournament.status.replace('_', ' ')}</span></div>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{notice && <p className="form-success" role="status">{notice}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading entries…</div> : entries.length ? <div className="entry-list">{entries.map((entry) => <article className="entry-card" key={entry.id}><div className="entry-main"><span className="entry-avatar">{entry.name.slice(0, 1).toUpperCase()}</span><div><h2>{entry.name}</h2><p>{entry.entryType === 'team' ? 'Team' : 'Solo player'} · submitted by {entry.captain?.name || 'Player'}{entry.captain?.email ? ` (${entry.captain.email})` : ''}</p>{entry.members.length > 0 && <small>Members: {entry.members.join(', ')}</small>}</div></div><div className="entry-review-actions"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{entry.status === 'pending' ? <><button className="approve-button" disabled={busyId === entry.id} onClick={() => review(entry, 'approved')}>Approve</button><button className="reject-button" disabled={busyId === entry.id} onClick={() => review(entry, 'rejected')}>Reject</button></> : <button className="secondary-button" disabled={busyId === entry.id} onClick={() => resendNotification(entry)}>{busyId === entry.id ? 'Sending…' : 'Resend notification'}</button>}</div></article>)}</div> : <div className="empty-state entry-empty"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO REQUESTS YET</span><h2>Waiting for players</h2><p>New team and solo player registrations will show up here for review.</p></div>}</section>
+  async function saveRoster(entry, members, teamLogoData) {
+    setBusyId(entry.id)
+    setError('')
+    try {
+      const result = await apiRequest(`/entries/${entry.id}/roster`, { method: 'PATCH', body: JSON.stringify({ members, teamLogoData }) })
+      setEntries((current) => current.map((item) => item.id === entry.id ? result.entry : item))
+      setEditingEntryId('')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  return <section className="review-panel"><button className="back-link" type="button" onClick={onBack}>← Back to tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> REGISTRATION REVIEW</span><h1>{tournament.name}</h1><p>Review team and solo player requests for {tournament.gameName}.</p></div><span className={`status-tag ${tournament.status}`}>{tournament.status.replace('_', ' ')}</span></div>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{notice && <p className="form-success" role="status">{notice}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading entries…</div> : entries.length ? <div className="entry-list">{entries.map((entry) => <article className="entry-card" key={entry.id}><div className="entry-main">{entry.entryType === 'team' ? <GameLogo gameName={tournament.gameName} category={tournament.category} image={entry.teamLogoData} className="entry-team-logo" /> : <span className="entry-avatar">{entry.name.slice(0, 1).toUpperCase()}</span>}<div><h2>{entry.name}</h2><p>{entry.entryType === 'team' ? `Team · playing ${tournament.playingTeamSize}, squad ${tournament.rosterSize}` : 'Solo player'} · submitted by {entry.captain?.name || 'Player'}{entry.captain?.email ? ` (${entry.captain.email})` : ''}</p><small>{entry.entryType === 'team' ? `Captain: ${entry.captain?.name || 'Player'} · ${entry.playerRole || entry.gamePlayerName || 'Player'}${entry.gamePlayerId ? ` · ID ${entry.gamePlayerId}` : ''} · Squad: ${entry.members.map((member) => `${member.name}${member.role ? ` (${member.role})` : ''}${member.gamePlayerName ? ` · ${member.gamePlayerName}` : ''}${member.gamePlayerId ? ` · ID ${member.gamePlayerId}` : ''}`).join(', ')}` : `${entry.playerRole || entry.gamePlayerName || 'Player'}${entry.gamePlayerId ? ` · ID ${entry.gamePlayerId}` : ''}`}</small></div></div><div className="entry-review-actions"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{entry.status === 'pending' ? <><button className="approve-button" disabled={busyId === entry.id} onClick={() => review(entry, 'approved')}>Approve</button><button className="reject-button" disabled={busyId === entry.id} onClick={() => review(entry, 'rejected')}>Reject</button></> : <button className="secondary-button" disabled={busyId === entry.id} onClick={() => resendNotification(entry)}>{busyId === entry.id ? 'Sending…' : 'Resend notification'}</button>}{entry.entryType === 'team' && entry.status !== 'rejected' && tournament.status !== 'completed' && <button className="secondary-button" disabled={busyId === entry.id} onClick={() => { setError(''); setEditingEntryId(editingEntryId === entry.id ? '' : entry.id) }}>{editingEntryId === entry.id ? 'Close editor' : 'Edit roster'}</button>}</div>{editingEntryId === entry.id && <RosterEditor entry={entry} tournament={tournament} rosterSize={tournament.rosterSize} captainName={entry.captain?.name || 'Captain'} busy={busyId === entry.id} error={error} onCancel={() => setEditingEntryId('')} onSave={(members, teamLogoData) => saveRoster(entry, members, teamLogoData)} />}</article>)}</div> : <div className="empty-state entry-empty"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO REQUESTS YET</span><h2>Waiting for players</h2><p>New team and solo player registrations will show up here for review.</p></div>}</section>
 }
 
-function PlayerEntryForm({ tournament, onCancel, onSubmit, busy, error }) {
-  const isBgmiTournament = tournament.gameName.toLowerCase().includes('bgmi')
-  const [entryType, setEntryType] = useState('team')
+function PlayerEntryForm({ tournament, captainName, onCancel, onSubmit, busy, error }) {
+  const isTeamTournament = tournament.participationMode === 'team'
+  const playingTeamSize = tournament.playingTeamSize || 1
+  const rosterSize = tournament.rosterSize || playingTeamSize
+  const isEsport = tournament.category === 'esport'
+  const entryType = isTeamTournament ? 'team' : 'solo'
+  const [teamLogoData, setTeamLogoData] = useState('')
   const [name, setName] = useState('')
-  const [membersText, setMembersText] = useState('')
-  const [teamSize, setTeamSize] = useState(4)
+  const [playerRole, setPlayerRole] = useState('')
+  const [gamePlayerName, setGamePlayerName] = useState('')
+  const [gamePlayerId, setGamePlayerId] = useState('')
+  const [members, setMembers] = useState(() => Array.from({ length: isTeamTournament ? rosterSize - 1 : 0 }, () => ({ name: '', role: '', gamePlayerName: '', gamePlayerId: '' })))
+  const roles = sportRoles(tournament.gameName)
 
   function submit(event) {
     event.preventDefault()
-    const members = entryType === 'team' ? membersText.split(/\r?\n/).map((member) => member.trim()).filter(Boolean) : []
-    if (isBgmiTournament && members.length !== teamSize - 1) return
-    onSubmit({ entryType, name, members })
+    const cleanMembers = members.map((member) => ({
+      name: member.name.trim(),
+      ...(member.role.trim() ? { role: member.role.trim() } : {}),
+      ...(member.gamePlayerName.trim() ? { gamePlayerName: member.gamePlayerName.trim() } : {}),
+      ...(member.gamePlayerId.trim() ? { gamePlayerId: member.gamePlayerId.trim() } : {}),
+    }))
+    onSubmit({
+      entryType,
+      name,
+      ...(isTeamTournament ? { teamLogoData } : {}),
+      ...(isEsport ? { gamePlayerName, gamePlayerId } : { playerRole }),
+      members: cleanMembers,
+    })
   }
 
-  return <section className="application-panel"><button type="button" className="back-link" onClick={onCancel}>← Back to open tournaments</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> JOIN TOURNAMENT</span><h1>{tournament.name}</h1><p>{tournament.gameName} · {tournament.format} · {tournament.venue}</p></div></div><form className="application-form" onSubmit={submit}>{!isBgmiTournament && <label className="field-label">Registering as<select value={entryType} onChange={(event) => setEntryType(event.target.value)}><option value="team">Team</option><option value="solo">Solo player</option></select></label>}<label className="field-label">{entryType === 'team' ? 'Team name' : 'Player name'}<input required minLength="2" maxLength="80" value={name} onChange={(event) => setName(event.target.value)} placeholder={entryType === 'team' ? 'Enter your team name' : 'Enter player name'} /></label>{isBgmiTournament && <label className="field-label">Total players (including you)<select value={teamSize} onChange={(event) => setTeamSize(Number(event.target.value))}><option value={2}>2 players</option><option value={3}>3 players</option><option value={4}>4 players</option></select></label>}{entryType === 'team' && <label className="field-label">{isBgmiTournament ? 'Teammate names' : 'Team members'} <span className="field-hint">{isBgmiTournament ? `Enter ${teamSize - 1} other player${teamSize === 2 ? '' : 's'}; your captain account counts as 1.` : 'One name per line, up to 30 members'}</span><textarea required rows="5" value={membersText} onChange={(event) => setMembersText(event.target.value)} placeholder={isBgmiTournament ? Array.from({ length: teamSize - 1 }, (_, index) => `Player ${index + 1}`).join('\n') : 'Player one\nPlayer two'} /></label>}{error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit" disabled={busy || (isBgmiTournament && membersText.split(/\r?\n/).map((member) => member.trim()).filter(Boolean).length !== teamSize - 1)}>{busy ? 'Submitting…' : 'Submit registration'} {!busy && <span aria-hidden="true">↗</span>}</button></div></form></section>
+  return <section className="application-panel"><button type="button" className="back-link" onClick={onCancel}>← Back to tournament code</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> JOIN TOURNAMENT</span><h1>{tournament.name}</h1><p>{tournament.gameName} · {tournament.format} · {tournament.venue}</p></div></div><form className="application-form" onSubmit={submit}>
+    <p className="team-size-note">{isTeamTournament ? `${playingTeamSize} players play at once. Full squad: ${rosterSize}, including you as captain.` : 'This tournament accepts solo player registrations.'}</p>
+    <label className="field-label">{isTeamTournament ? 'Team name' : 'Player name'}<input required minLength="2" maxLength="80" value={name} onChange={(event) => setName(event.target.value)} placeholder={isTeamTournament ? 'Enter your team name' : 'Enter player name'} /></label>
+    {isTeamTournament && <LogoUpload label="Team logo" value={teamLogoData} gameName={tournament.gameName} category={tournament.category} onChange={setTeamLogoData} />}
+    <div className="captain-roster-card"><span>{isTeamTournament ? 'CAPTAIN DETAILS' : 'PLAYER DETAILS'}</span><strong>{captainName}</strong>{isTeamTournament && <small>The captain is included in the squad count.</small>}</div>
+    {isEsport ? <div className="player-game-id-fields"><label className="field-label">In-game name<input required minLength="2" maxLength="80" value={gamePlayerName} onChange={(event) => setGamePlayerName(event.target.value)} placeholder={`Your ${tournament.gameName} name`} /></label><label className="field-label">Game ID<input required minLength="1" maxLength="80" value={gamePlayerId} onChange={(event) => setGamePlayerId(event.target.value)} placeholder="Enter your game ID" /></label></div> : <label className="field-label">Your role<select required value={playerRole} onChange={(event) => setPlayerRole(event.target.value)}><option value="">Choose your role</option>{roles.map((role) => <option key={role} value={role}>{role}</option>)}</select></label>}
+    {isTeamTournament && <div className="roster-player-list"><div className="roster-player-list-heading"><strong>Squad members</strong><span>{rosterSize - 1} more · captain included in total</span></div>{members.map((member, index) => <div className="roster-player-fields" key={index}><strong>Player {index + 1}</strong><label className="field-label">Player name<input required minLength="2" maxLength="80" value={member.name} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} placeholder={`Squad member ${index + 1}`} /></label>{isEsport ? <div className="player-game-id-fields"><label className="field-label">In-game name<input required minLength="2" maxLength="80" value={member.gamePlayerName} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, gamePlayerName: event.target.value } : item))} /></label><label className="field-label">Game ID<input required minLength="1" maxLength="80" value={member.gamePlayerId} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, gamePlayerId: event.target.value } : item))} /></label></div> : <label className="field-label">Role<select required value={member.role} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))}><option value="">Choose role</option>{roles.map((role) => <option key={role} value={role}>{role}</option>)}</select></label>}</div>)}</div>}
+    {error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit registration'} {!busy && <span aria-hidden="true">↗</span>}</button></div></form></section>
+}
+
+function RosterEditor({ entry, tournament, rosterSize, captainName, busy, error, onCancel, onSave }) {
+  const isEsport = tournament?.category === 'esport'
+  const roles = sportRoles(tournament?.gameName)
+  const [teamLogoData, setTeamLogoData] = useState(entry.teamLogoData || '')
+  const [members, setMembers] = useState(() => entry.members.map((member) => ({ role: '', gamePlayerName: '', gamePlayerId: '', ...member })))
+
+  function submit(event) {
+    event.preventDefault()
+    if (members.length === rosterSize - 1 && members.every((member) => member.name.trim() && (isEsport ? member.gamePlayerName.trim() && member.gamePlayerId.trim() : member.role.trim()))) {
+      onSave(members.map((member) => ({ name: member.name.trim(), ...(isEsport ? { gamePlayerName: member.gamePlayerName.trim(), gamePlayerId: member.gamePlayerId.trim() } : { role: member.role.trim() }) })), teamLogoData)
+    }
+  }
+
+  return <form className="roster-editor" onSubmit={submit}>
+    <div className="captain-roster-card"><span>CAPTAIN INCLUDED</span><strong>{captainName}</strong><small>Keep the captain here. Replace absent squad members in the list below.</small></div>
+    <p className="field-hint">Exactly {rosterSize - 1} other members. The full squad size includes the captain.</p>
+    <LogoUpload label="Team logo" value={teamLogoData} gameName={tournament?.gameName} category={tournament?.category} onChange={setTeamLogoData} />
+    <div className="roster-player-list">{members.map((member, index) => <div className="roster-player-fields" key={index}><strong>Player {index + 1}</strong><label className="field-label">Player name<input required minLength="2" maxLength="80" value={member.name} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} /></label>{isEsport ? <div className="player-game-id-fields"><label className="field-label">In-game name<input required minLength="2" maxLength="80" value={member.gamePlayerName} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, gamePlayerName: event.target.value } : item))} /></label><label className="field-label">Game ID<input required minLength="1" maxLength="80" value={member.gamePlayerId} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, gamePlayerId: event.target.value } : item))} /></label></div> : <label className="field-label">Role<select required value={member.role} onChange={(event) => setMembers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))}><option value="">Choose role</option>{roles.map((role) => <option key={role} value={role}>{role}</option>)}</select></label>}</div>)}</div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="form-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit" disabled={busy || members.length !== rosterSize - 1 || members.some((member) => !member.name.trim() || (isEsport ? !member.gamePlayerName.trim() || !member.gamePlayerId.trim() : !member.role.trim()))}>{busy ? 'Saving…' : 'Save roster'}</button></div>
+  </form>
 }
 
 function formatCricketBall(payload) {
@@ -646,25 +790,57 @@ function PlayerWorkspace({ user, signOut, onSwitchMode }) {
   const [tournaments, setTournaments] = useState([])
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
+  const [lookupBusy, setLookupBusy] = useState(false)
+  const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [selected, setSelected] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [editingEntry, setEditingEntry] = useState(null)
 
   useEffect(() => {
-    Promise.all([apiRequest('/tournaments/open'), apiRequest('/entries/mine')]).then(([openData, entryData]) => {
-      setTournaments(openData.tournaments)
-      setEntries(entryData.entries)
-    }).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false))
+    apiRequest('/entries/mine').then((entryData) => setEntries(entryData.entries)).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false))
   }, [])
+
+  async function findTournament(event) {
+    event.preventDefault()
+    setError('')
+    setLookupBusy(true)
+    try {
+      const result = await apiRequest('/tournaments/lookup', { method: 'POST', body: JSON.stringify({ joinCode: joinCode.trim().toUpperCase() }) })
+      setTournaments((current) => [result.tournament, ...current.filter((item) => item.id !== result.tournament.id)])
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLookupBusy(false)
+    }
+  }
 
   async function submitEntry(payload) {
     setError('')
     setBusy(true)
     try {
       const result = await apiRequest(`/tournaments/${selected.id}/entries`, { method: 'POST', body: JSON.stringify(payload) })
-      setEntries((current) => [{ ...result.entry, tournament: { id: selected.id, name: selected.name, gameName: selected.gameName, status: selected.status } }, ...current])
-      setTournaments((current) => current.map((item) => item.id === selected.id ? { ...item, reservedEntries: item.reservedEntries + 1 } : item))
+      setEntries((current) => [{ ...result.entry, tournament: selected }, ...current])
+      setTournaments((current) => current.map((item) => item.id === selected.id ? {
+        ...item,
+        reservedEntries: (item.reservedEntries || 0) + 1,
+        ...(result.entry.entryType === 'team' ? { teams: [...(item.teams || []), { id: result.entry.id, name: result.entry.name, logoData: result.entry.teamLogoData || '' }] } : {}),
+      } : item))
       setSelected(null)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveRoster(entry, members, teamLogoData) {
+    setError('')
+    setBusy(true)
+    try {
+      const result = await apiRequest(`/entries/${entry.id}/roster`, { method: 'PATCH', body: JSON.stringify({ members, teamLogoData }) })
+      setEntries((current) => current.map((item) => item.id === entry.id ? result.entry : item))
+      setEditingEntry(null)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -677,13 +853,13 @@ function PlayerWorkspace({ user, signOut, onSwitchMode }) {
   return <main className="workspace-page">
     <header className="workspace-header"><Brand compact to="/tournaments" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Player mode</small></span><button className="mode-switch-button" onClick={onSwitchMode}>Switch mode</button><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
     <div className="workspace-content">
-      {selected ? <PlayerEntryForm tournament={selected} onCancel={() => setSelected(null)} onSubmit={submitEntry} busy={busy} error={error} /> : <>
+      {selected ? <PlayerEntryForm tournament={selected} captainName={user.name} onCancel={() => setSelected(null)} onSubmit={submitEntry} busy={busy} error={error} /> : editingEntry ? <section className="application-panel"><button type="button" className="back-link" onClick={() => setEditingEntry(null)}>← Back to my registrations</button><div className="create-heading"><div><span className="eyebrow"><span className="eyebrow-dot" /> EDIT TEAM ROSTER</span><h1>{editingEntry.name}</h1><p>{editingEntry.tournament?.name} · replace an absent teammate and save the updated squad.</p></div></div><RosterEditor entry={editingEntry} tournament={editingEntry.tournament} rosterSize={editingEntry.tournament?.rosterSize || editingEntry.members.length + 1} captainName={user.name} busy={busy} error={error} onCancel={() => setEditingEntry(null)} onSave={(members, teamLogoData) => saveRoster(editingEntry, members, teamLogoData)} /></section> : <>
         <section className="workspace-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> PLAYER WORKSPACE</span><h1>Find your next game</h1><p>Join a tournament as a team or solo player, then track your approval here.</p></div></section>
         {error && <p className="form-error workspace-error" role="alert">{error}</p>}
-        <section className="player-section"><div className="player-section-heading"><div><h2>Open tournaments</h2><p>Registration is open for these tournaments.</p></div><span className="count-pill">{tournaments.length}</span></div>
-          {loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : tournaments.length ? <div className="tournament-grid">{tournaments.map((item) => { const entry = existingEntry(item.id); return <article className="tournament-card" key={item.id}><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className="status-tag registration_open">registration open</span></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span><span>{item.reservedEntries || 0} / {item.maxEntries} entries</span></div><div className="player-card-action">{entry ? <span className={`status-tag ${entry.status}`}>Registration {entry.status}</span> : <button className="secondary-button" onClick={() => { setError(''); setSelected(item) }}>Register team / player <span>↗</span></button>}</div></article> })}</div> : <div className="empty-state compact-empty"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO OPEN REGISTRATIONS</span><h2>Check back soon</h2><p>Organizers will list tournaments here when registration opens.</p></div>}
+        <section className="player-section"><div className="player-section-heading"><div><h2>Join with a tournament code</h2><p>Ask the organizer for the code. The tournament appears here only after you enter it.</p></div></div><form className="join-code-form" onSubmit={findTournament}><label className="field-label" htmlFor="tournament-join-code">Tournament code</label><div><input id="tournament-join-code" required minLength="8" maxLength="8" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} placeholder="Enter 8-character code" autoCapitalize="characters" /><button className="primary-button" type="submit" disabled={lookupBusy || joinCode.trim().length !== 8}>{lookupBusy ? 'Searching…' : 'Find tournament'}</button></div></form>
+          {loading ? <div className="empty-state"><span className="loading-ring" />Loading registrations…</div> : tournaments.length ? <div className="tournament-grid">{tournaments.map((item) => { const entry = existingEntry(item.id); return <article className="tournament-card" key={item.id}><div className="tournament-card-heading"><GameLogo gameName={item.gameName} category={item.category} image={item.logoData} /><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className="status-tag registration_open">registration open</span></div></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span><span>{item.participationMode === 'solo' ? 'Solo tournament' : `Playing ${item.playingTeamSize} · Squad ${item.rosterSize}`}</span><span>{item.reservedEntries || 0} / {item.maxEntries} entries</span></div>{item.participationMode === 'team' && <section className="registered-team-list"><div className="registered-team-list-heading"><h3>Teams</h3><span>{item.teams?.length || 0} registered</span></div>{item.teams?.length ? item.teams.map((team) => <div className="registered-team-row" key={team.id}><GameLogo className="entry-team-logo" gameName={item.gameName} category={item.category} image={team.logoData} /><strong>{team.name}</strong></div>) : <p>No teams have registered yet.</p>}</section>}<div className="player-card-action">{entry ? <div className="registration-card-status"><span className={`status-tag ${entry.status}`}>Registration {entry.status}</span>{entry.entryType === 'team' && entry.status !== 'rejected' && item.status !== 'completed' && <button className="text-action" onClick={() => { setError(''); setEditingEntry(entry) }}>Edit roster</button>}</div> : <button className="secondary-button" onClick={() => { setError(''); setSelected(item) }}>Register {item.participationMode === 'team' ? 'team' : 'player'} <span>↗</span></button>}</div></article> })}</div> : <p className="no-entries-copy">No tournament selected yet. Enter a code to find one.</p>}
         </section>
-        <section className="player-section my-entries-section"><div className="player-section-heading"><div><h2>My registrations</h2><p>See whether the organizer approved your entry.</p></div><span className="count-pill">{entries.length}</span></div>{entries.length ? <div className="my-entry-list">{entries.map((entry) => <article className="my-entry-card" key={entry.id}><div><strong>{entry.name}</strong><span>{entry.tournament?.name || 'Tournament'} · {entry.entryType === 'team' ? 'Team' : 'Solo player'}</span></div><div className="my-entry-links"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{['in_progress', 'completed'].includes(entry.tournament?.status) && <Link className="text-action" to={`/tournaments/${entry.tournament.id}/matches`}>View matches →</Link>}</div></article>)}</div> : <p className="no-entries-copy">You haven’t registered for a tournament yet.</p>}</section>
+        <section className="player-section my-entries-section"><div className="player-section-heading"><div><h2>My registrations</h2><p>See whether the organizer approved your entry.</p></div><span className="count-pill">{entries.length}</span></div>{entries.length ? <div className="my-entry-list">{entries.map((entry) => <article className="my-entry-card" key={entry.id}>{entry.entryType === 'team' && <GameLogo className="entry-team-logo" gameName={entry.tournament?.gameName} category={entry.tournament?.category} image={entry.teamLogoData} />}<div><strong>{entry.name}</strong><span>{entry.tournament?.name || 'Tournament'} · {entry.entryType === 'team' ? `Team · playing ${entry.tournament?.playingTeamSize}, squad ${entry.tournament?.rosterSize}` : 'Solo player'}</span></div><div className="my-entry-links"><span className={`status-tag ${entry.status}`}>{entry.status}</span>{entry.entryType === 'team' && entry.status !== 'rejected' && entry.tournament?.status !== 'completed' && <button type="button" className="text-action" onClick={() => { setError(''); setEditingEntry(entry) }}>Edit roster</button>}{['in_progress', 'completed'].includes(entry.tournament?.status) && <Link className="text-action" to={`/tournaments/${entry.tournament.id}/matches`}>View matches →</Link>}</div></article>)}</div> : <p className="no-entries-copy">You haven’t registered for a tournament yet.</p>}</section>
       </>}
     </div>
   </main>
@@ -790,7 +966,7 @@ function PublicTournamentsPage() {
   }, [])
 
   const visible = filter === 'all' ? tournaments : tournaments.filter((item) => item.category === filter)
-  return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/tournaments" /><div className="public-nav"><Link to="/login">Sign in</Link><Link className="public-create-link" to="/register">Create account</Link></div></header><div className="workspace-content"><section className="workspace-intro public-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> OPEN TO EVERYONE</span><h1>Find your arena</h1><p>Follow tournaments, fixtures, and live scores across sports and esports.</p></div><div className="category-filter" role="group" aria-label="Filter tournaments by category"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'sport' ? 'active' : ''} onClick={() => setFilter('sport')}>Sports</button><button className={filter === 'esport' ? 'active' : ''} onClick={() => setFilter('esport')}>Esports</button></div></section>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : visible.length ? <div className="tournament-grid">{visible.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span></div><div className="public-card-action">{item.fixturesGenerated ? <Link className="secondary-button" to={`/tournaments/${item.id}/matches`}>View fixtures & live scores <span>↗</span></Link> : item.status === 'registration_open' ? <Link className="text-action" to="/register">Create an account to register →</Link> : <span className="public-waiting">Fixtures are coming soon</span>}</div></article>)}</div> : <div className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO TOURNAMENTS TO SHOW</span><h2>Check back soon</h2><p>When an organizer opens registration, tournaments will appear here.</p><Link className="secondary-button" to="/register">Join NammaArena <span>↗</span></Link></div>}</div></main>
+  return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/tournaments" /><div className="public-nav"><Link to="/login">Sign in</Link><Link className="public-create-link" to="/register">Create account</Link></div></header><div className="workspace-content"><section className="workspace-intro public-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> OPEN TO EVERYONE</span><h1>Find your arena</h1><p>Follow tournaments, fixtures, and live scores across sports and esports.</p></div><div className="category-filter" role="group" aria-label="Filter tournaments by category"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'sport' ? 'active' : ''} onClick={() => setFilter('sport')}>Sports</button><button className={filter === 'esport' ? 'active' : ''} onClick={() => setFilter('esport')}>Esports</button></div></section>{error && <p className="form-error workspace-error" role="alert">{error}</p>}{loading ? <div className="empty-state"><span className="loading-ring" />Loading tournaments…</div> : visible.length ? <div className="tournament-grid">{visible.map((item) => <article className="tournament-card" key={item.id}><div className="tournament-card-heading"><GameLogo gameName={item.gameName} category={item.category} image={item.logoData} /><div className="tournament-card-top"><span className={`category-tag ${item.category}`}>{item.category === 'sport' ? 'SPORT' : 'ESPORT'}</span><span className={`status-tag ${item.status}`}>{item.status.replace('_', ' ')}</span></div></div><h2>{item.name}</h2><p className="tournament-game">{item.gameName} <span>·</span> {item.format}</p><div className="tournament-meta"><span>◷ {new Date(item.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span><span>⌖ {item.venue}</span></div>{item.participationMode === 'team' && <section className="registered-team-list"><div className="registered-team-list-heading"><h3>Teams</h3><span>{item.teams?.length || 0} approved</span></div>{item.teams?.length ? item.teams.map((team) => <div className="registered-team-row" key={team.id}><GameLogo className="entry-team-logo" gameName={item.gameName} category={item.category} image={team.logoData} /><strong>{team.name}</strong></div>) : <p>Approved teams will appear here.</p>}</section>}<div className="public-card-action">{item.fixturesGenerated ? <Link className="secondary-button" to={`/tournaments/${item.id}/matches`}>View fixtures & live scores <span>↗</span></Link> : item.status === 'registration_open' ? <Link className="text-action" to="/register">Create an account to register →</Link> : <span className="public-waiting">Fixtures are coming soon</span>}</div></article>)}</div> : <div className="empty-state"><div className="empty-mark"><ArenaMark size={42} /></div><span className="eyebrow">NO TOURNAMENTS TO SHOW</span><h2>Check back soon</h2><p>When an organizer opens registration, tournaments will appear here.</p><Link className="secondary-button" to="/register">Join NammaArena <span>↗</span></Link></div>}</div></main>
 }
 
 function App() {
