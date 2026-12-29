@@ -41,11 +41,25 @@ async function sendWithMailjet({ to, subject, html, text }, sender) {
       }],
     }),
   })
-  const result = await response.json().catch(() => ({}))
+  const responseBody = await response.text()
+  let result = {}
+  try {
+    result = responseBody ? JSON.parse(responseBody) : {}
+  } catch {
+    result = { ErrorMessage: responseBody.slice(0, 500) }
+  }
   const message = result.Messages?.[0]
   if (!response.ok || message?.Status === 'error') {
-    const detail = message?.Errors?.map((error) => error.ErrorMessage).filter(Boolean).join('; ')
-    throw new Error(`Mailjet rejected the email (${response.status}): ${detail || 'unknown error'}`)
+    const detail = [
+      ...(message?.Errors || []).map((error) => error.ErrorMessage),
+      result.ErrorMessage,
+      result.message,
+      typeof result.error === 'string' ? result.error : result.error?.message,
+    ].filter(Boolean).join('; ')
+    const hint = response.status === 401
+      ? ' Check that MAILJET_API_KEY is the Public API Key and MAILJET_SECRET_KEY is its matching Private API Key.'
+      : ''
+    throw new Error(`Mailjet rejected the email (${response.status}): ${detail || 'no error detail returned.'}${hint}`)
   }
   return result
 }
