@@ -4,9 +4,38 @@ import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { Match } from '../../models/Match.js'
 import { MatchEvent } from '../../models/MatchEvent.js'
+import { Entry } from '../../models/Entry.js'
 import { Tournament } from '../../models/Tournament.js'
+import { emailHtml, sendEmail } from '../../services/email.js'
 
 const router = Router()
+
+async function notifyMatchResult({ match, completed, tournament }) {
+  try {
+    const entries = await Entry.find({ _id: { $in: [match.entryAId, match.entryBId].filter(Boolean) } })
+      .populate('captainId', 'name email')
+      .lean()
+    const entryA = entries.find((entry) => String(entry._id) === String(match.entryAId))
+    const entryB = entries.find((entry) => String(entry._id) === String(match.entryBId))
+    const winner = String(completed.winnerEntryId || '') === String(match.entryAId) ? entryA?.name
+      : String(completed.winnerEntryId || '') === String(match.entryBId) ? entryB?.name : null
+    const outcome = completed.resultOutcome === 'draw' ? 'The match ended in a draw.' : `Winner: ${winner || 'Match result recorded'}.`
+    const score = `Score: ${JSON.stringify(completed.scoreA || {})} – ${JSON.stringify(completed.scoreB || {})}`
+    const recipients = [...new Set(entries.map((entry) => entry.captainId?.email).filter(Boolean))]
+    const subject = `${tournament.name}: match result is available`
+    const paragraphs = [
+      `${entryA?.name || 'Entry A'} vs ${entryB?.name || 'Bye'} — Round ${match.roundNumber}, Match ${match.matchNumber}.`,
+      score,
+      outcome,
+    ]
+    const results = await Promise.allSettled(recipients.map((to) => sendEmail({ to, subject, html: emailHtml('Match result', paragraphs), text: paragraphs.join('\n\n') })))
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') console.error(`Could not send match result email to captain ${index + 1}:`, result.reason?.message || result.reason)
+    })
+  } catch (error) {
+    console.error('Could not prepare match result emails:', error.message)
+  }
+}
 
 const scoreValueSchema = z.union([
   z.number().finite().min(0).max(1000000),
@@ -186,7 +215,7 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
     if (!mongoose.isValidObjectId(req.params.matchId)) return res.status(400).json({ message: 'Match ID is invalid.' })
     const body = z.object({ winner: z.enum(['entryA', 'entryB', 'draw']) }).strict().safeParse(req.body)
     if (!body.success) return res.status(400).json({ message: 'Choose a winner, loser, or draw.' })
-    const match = await Match.findById(req.params.matchId).populate('tournamentId', 'organizerId format scoringConfig')
+    const match = await Match.findById(req.params.matchId).populate('tournamentId', 'name organizerId format scoringConfig')
     if (!match || String(match.tournamentId.organizerId) !== req.user.id) return res.status(404).json({ message: 'Match not found.' })
     if (match.status === 'completed') return res.status(409).json({ message: 'This match is already complete.' })
     if (body.data.winner === 'draw' && match.tournamentId.format === 'knockout') return res.status(400).json({ message: 'Knockout matches need a winner.' })
@@ -223,6 +252,8 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
     } else if (!(await Match.exists({ tournamentId: match.tournamentId.id, status: { $ne: 'completed' } }))) {
       await Tournament.updateOne({ _id: match.tournamentId.id }, { $set: { status: 'completed' } })
     }
+
+    await notifyMatchResult({ match, completed, tournament: match.tournamentId })
 
     const snapshot = await loadMatch(match.id)
     req.app.get('io')?.to(`match:${match.id}`).emit('match:update', snapshot)

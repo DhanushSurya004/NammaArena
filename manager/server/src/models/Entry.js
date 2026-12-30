@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 const memberSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, minlength: 2, maxlength: 80 },
   role: { type: String, trim: true, maxlength: 40, default: '' },
+  teamDesignation: { type: String, enum: ['player', 'captain', 'vice_captain'], default: 'player' },
   gamePlayerName: { type: String, trim: true, maxlength: 80, default: '' },
   gamePlayerId: { type: String, trim: true, maxlength: 80, default: '' },
 }, { _id: false })
@@ -16,7 +17,8 @@ const entrySchema = new mongoose.Schema({
   playerRole: { type: String, trim: true, maxlength: 40, default: '' },
   gamePlayerName: { type: String, trim: true, maxlength: 80, default: '' },
   gamePlayerId: { type: String, trim: true, maxlength: 80, default: '' },
-  // Captain is represented by captainId; members stores the rest of the squad.
+  // captainId is the signed-in team manager (kept named this way for old records).
+  // Team players, including their captain and vice-captain, are stored in members.
   members: { type: [memberSchema], default: [] },
   status: { type: String, required: true, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

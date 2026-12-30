@@ -26,6 +26,7 @@ function safeEntry(entry) {
     members: entry.members.map((member) => ({
       name: member.name,
       role: member.role || '',
+      teamDesignation: member.teamDesignation || 'player',
       gamePlayerName: member.gamePlayerName || '',
       gamePlayerId: member.gamePlayerId || '',
     })),
@@ -124,6 +125,7 @@ router.patch('/:entryId/roster', requireAuth, async (req, res, next) => {
       members: z.array(z.object({
         name: z.string().trim().min(2).max(80),
         role: z.string().trim().min(2).max(40).optional(),
+        teamDesignation: z.enum(['player', 'captain', 'vice_captain']).optional(),
         gamePlayerName: z.string().trim().min(2).max(80).optional(),
         gamePlayerId: z.string().trim().min(1).max(80).optional(),
       }).strict()).max(49),
@@ -142,11 +144,18 @@ router.patch('/:entryId/roster', requireAuth, async (req, res, next) => {
     }
 
     const rosterSize = entry.tournamentId.rosterSize ?? entry.tournamentId.playersPerTeam ?? 1
-    if (body.data.members.length !== rosterSize - 1) {
-      return res.status(400).json({ message: `Enter exactly ${rosterSize - 1} teammate names. The captain counts toward the ${rosterSize}-player roster.` })
+    const isLegacyRoster = body.data.members.length === rosterSize - 1
+    if (body.data.members.length !== rosterSize && !isLegacyRoster) {
+      return res.status(400).json({ message: `Enter exactly ${rosterSize} team player names. The team manager is separate from the playing squad.` })
     }
-    const allNames = [entry.captainId?.name, ...body.data.members.map((member) => member.name)].filter(Boolean).map((name) => name.trim().toLowerCase())
-    if (new Set(allNames).size !== allNames.length) return res.status(400).json({ message: 'Each roster member name must be unique, including the captain.' })
+    const allNames = body.data.members.map((member) => member.name.trim().toLowerCase())
+    if (new Set(allNames).size !== allNames.length) return res.status(400).json({ message: 'Each team player name must be unique.' })
+    if (!isLegacyRoster) {
+      const designations = body.data.members.map((member) => member.teamDesignation)
+      if (designations.filter((designation) => designation === 'captain').length !== 1 || designations.filter((designation) => designation === 'vice_captain').length !== 1) {
+        return res.status(400).json({ message: 'Choose exactly one team captain and one vice-captain from the roster.' })
+      }
+    }
     if (entry.tournamentId.category === 'sport' && body.data.members.some((member) => !member.role)) {
       return res.status(400).json({ message: 'Select a sport role for every squad member.' })
     }

@@ -1,5 +1,9 @@
+import { randomUUID } from 'node:crypto'
+
 const RESEND_ENDPOINT = 'https://api.resend.com/emails'
 const MAILJET_ENDPOINT = 'https://api.mailjet.com/v3.1/send'
+const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
+const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
 
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -64,8 +68,67 @@ async function sendWithMailjet({ to, subject, html, text }, sender) {
   return result
 }
 
+function encodeMimePart(value) {
+  return Buffer.from(value, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trim()
+}
+
+async function sendWithGmail({ to, subject, html, text }, sender) {
+  const { GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN } = process.env
+  if (!GMAIL_CLIENT_ID || !GMAIL_CLIENT_SECRET || !GMAIL_REFRESH_TOKEN) {
+    throw new Error('Gmail sending needs GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN.')
+  }
+  const tokenResponse = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: GMAIL_CLIENT_ID, client_secret: GMAIL_CLIENT_SECRET, refresh_token: GMAIL_REFRESH_TOKEN, grant_type: 'refresh_token' }),
+  })
+  const token = await tokenResponse.json().catch(() => ({}))
+  if (!tokenResponse.ok || !token.access_token) throw new Error(`Google mail authorization failed (${tokenResponse.status}): ${token.error_description || token.error || 'unknown error'}`)
+
+  const boundary = `nammaarena-${randomUUID()}`
+  const mime = [
+    `From: ${sender.name} <${sender.email}>`,
+    `To: ${to}`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    encodeMimePart(text || subject),
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    encodeMimePart(html || `<p>${escapeHtml(text || subject)}</p>`),
+    `--${boundary}--`,
+  ].join('\r\n')
+  const raw = Buffer.from(mime, 'utf8').toString('base64url')
+  const response = await fetch(GMAIL_SEND_ENDPOINT, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw }),
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(`Gmail rejected the email (${response.status}): ${result.error?.message || 'unknown error'}`)
+  return result
+}
+
 export async function sendEmail({ to, subject, html, text }) {
   const sender = getSender()
+  const provider = process.env.EMAIL_PROVIDER?.toLowerCase()
+  if (provider === 'gmail') return sendWithGmail({ to, subject, html, text }, sender)
+  if (provider === 'mailjet') {
+    if (!process.env.MAILJET_API_KEY || !process.env.MAILJET_SECRET_KEY) throw new Error('MAILJET_API_KEY and MAILJET_SECRET_KEY are required when EMAIL_PROVIDER=mailjet.')
+    return sendWithMailjet({ to, subject, html, text }, sender)
+  }
+  if (provider === 'resend') {
+    if (!process.env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is required when EMAIL_PROVIDER=resend.')
+  } else if (provider) {
+    throw new Error('EMAIL_PROVIDER must be gmail, mailjet, or resend.')
+  }
   if (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY) {
     return sendWithMailjet({ to, subject, html, text }, sender)
   }

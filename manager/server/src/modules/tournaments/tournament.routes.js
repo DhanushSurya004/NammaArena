@@ -122,9 +122,19 @@ router.post('/lookup', requireAuth, requireRole('captain'), async (req, res, nex
     if (!tournament) return res.status(404).json({ message: 'No open tournament was found for that code.' })
     const isTeamTournament = tournament.participationMode ? tournament.participationMode === 'team' : tournament.playersPerTeam > 1
     const teams = isTeamTournament
-      ? await Entry.find({ tournamentId: tournament.id, entryType: 'team', status: { $in: ['pending', 'approved'] } }).select('name teamLogoData').sort({ createdAt: 1 }).limit(512)
+      ? await Entry.find({ tournamentId: tournament.id, entryType: 'team', status: 'approved' }).select('name teamLogoData members').sort({ createdAt: 1 }).limit(512)
       : []
-    return res.json({ tournament: { ...safeTournament(tournament), teams: teams.map((team) => ({ id: team.id, name: team.name, logoData: team.teamLogoData || '' })) } })
+    return res.json({ tournament: { ...safeTournament(tournament), teams: teams.map((team) => ({
+      id: team.id,
+      name: team.name,
+      logoData: team.teamLogoData || '',
+      members: team.members.map((member) => ({
+        name: member.name,
+        role: member.role || '',
+        teamDesignation: member.teamDesignation || 'player',
+        gamePlayerName: member.gamePlayerName || '',
+      })),
+    })) } })
   } catch (error) {
     return next(error)
   }
@@ -138,13 +148,23 @@ router.get('/public', async (_req, res, next) => {
       .map((tournament) => tournament.id)
     const teamEntries = teamTournamentIds.length
       ? await Entry.find({ tournamentId: { $in: teamTournamentIds }, entryType: 'team', status: 'approved' })
-        .select('tournamentId name teamLogoData').sort({ createdAt: 1 }).limit(512)
+        .select('tournamentId name teamLogoData members').sort({ createdAt: 1 }).limit(512)
       : []
     const teamsByTournament = new Map()
     for (const team of teamEntries) {
       const key = String(team.tournamentId)
       const teams = teamsByTournament.get(key) || []
-      teams.push({ id: team.id, name: team.name, logoData: team.teamLogoData || '' })
+      teams.push({
+        id: team.id,
+        name: team.name,
+        logoData: team.teamLogoData || '',
+        members: team.members.map((member) => ({
+          name: member.name,
+          role: member.role || '',
+          teamDesignation: member.teamDesignation || 'player',
+          gamePlayerName: member.gamePlayerName || '',
+        })),
+      })
       teamsByTournament.set(key, teams)
     }
     return res.json({ tournaments: tournaments.map((tournament) => ({
@@ -429,6 +449,7 @@ const entrySchema = z.object({
   members: z.array(z.object({
     name: z.string().trim().min(2).max(80),
     role: z.string().trim().min(2).max(40).optional(),
+    teamDesignation: z.enum(['player', 'captain', 'vice_captain']).optional(),
     gamePlayerName: z.string().trim().min(2).max(80).optional(),
     gamePlayerId: z.string().trim().min(1).max(80).optional(),
   }).strict()).max(49).default([]),
@@ -452,18 +473,22 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
     if (participationMode === 'solo' && (result.data.entryType !== 'solo' || result.data.members.length !== 0)) {
       return res.status(400).json({ message: 'This tournament accepts solo players only.' })
     }
-    if (participationMode === 'team' && (result.data.entryType !== 'team' || result.data.members.length !== rosterSize - 1)) {
-      return res.status(400).json({ message: `Add exactly ${rosterSize - 1} other roster member${rosterSize === 2 ? '' : 's'}. The captain counts as one player.` })
+    if (participationMode === 'team' && (result.data.entryType !== 'team' || result.data.members.length !== rosterSize)) {
+      return res.status(400).json({ message: `Add exactly ${rosterSize} players to the team roster. The team manager is separate from the playing squad.` })
     }
     if (participationMode === 'team') {
-    const names = [req.user.name, ...result.data.members.map((member) => member.name)].map((name) => name.trim().toLowerCase())
+      const names = result.data.members.map((member) => member.name.trim().toLowerCase())
       if (new Set(names).size !== names.length) return res.status(400).json({ message: 'Each roster member name must be unique, including the captain.' })
+      const designations = result.data.members.map((member) => member.teamDesignation)
+      if (designations.filter((designation) => designation === 'captain').length !== 1 || designations.filter((designation) => designation === 'vice_captain').length !== 1) {
+        return res.status(400).json({ message: 'Choose exactly one team captain and one vice-captain from the roster.' })
+      }
     }
-    if (tournament.category === 'sport' && (!result.data.playerRole || result.data.members.some((member) => !member.role))) {
-      return res.status(400).json({ message: 'Select a sport role for the captain and every squad member.' })
+    if (tournament.category === 'sport' && (result.data.entryType === 'solo' ? !result.data.playerRole : result.data.members.some((member) => !member.role))) {
+      return res.status(400).json({ message: 'Select a sport role for the player and every team member.' })
     }
-    if (tournament.category === 'esport' && (!result.data.gamePlayerName || !result.data.gamePlayerId || result.data.members.some((member) => !member.gamePlayerName || !member.gamePlayerId))) {
-      return res.status(400).json({ message: 'Enter the in-game name and game ID for the captain and every squad member.' })
+    if (tournament.category === 'esport' && (result.data.entryType === 'solo' ? !result.data.gamePlayerName || !result.data.gamePlayerId : result.data.members.some((member) => !member.gamePlayerName || !member.gamePlayerId))) {
+      return res.status(400).json({ message: 'Enter the in-game name and game ID for the player and every team member.' })
     }
     if (await Entry.exists({ tournamentId: tournament.id, captainId: req.user.id })) {
       return res.status(409).json({ message: 'You already have an entry for this tournament.' })
@@ -495,7 +520,7 @@ router.post('/:tournamentId/entries', requireAuth, requireRole('captain'), async
       playerRole: entry.playerRole || '',
       gamePlayerName: entry.gamePlayerName || '',
       gamePlayerId: entry.gamePlayerId || '',
-      members: entry.members.map((member) => ({ name: member.name, role: member.role || '', gamePlayerName: member.gamePlayerName || '', gamePlayerId: member.gamePlayerId || '' })),
+      members: entry.members.map((member) => ({ name: member.name, role: member.role || '', teamDesignation: member.teamDesignation || 'player', gamePlayerName: member.gamePlayerName || '', gamePlayerId: member.gamePlayerId || '' })),
       status: entry.status,
     } })
   } catch (error) {

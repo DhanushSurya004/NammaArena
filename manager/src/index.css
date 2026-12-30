@@ -282,7 +282,13 @@ button.mode-card:hover, .mode-card-action:hover { border-color: #b6c6dd; box-sha
 .registered-team-row { display: flex; min-width: 0; align-items: center; gap: 8px; padding-top: 7px; border-top: 1px solid #eef1f5; }
 .registered-team-row .game-logo { width: 30px; height: 30px; border-radius: 8px; }
 .registered-team-row .game-logo > span { font-size: 15px; }
-.registered-team-row strong { overflow: hidden; color: #2d4568; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.registered-team-details { display: grid; min-width: 0; gap: 4px; }
+.registered-team-details > strong { overflow: hidden; color: #2d4568; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.registered-team-details details { color: #65758b; font-size: 8px; }
+.registered-team-details summary { width: fit-content; cursor: pointer; color: #315b91; }
+.registered-team-details ul { display: grid; gap: 4px; margin: 7px 0 2px; padding: 0; list-style: none; }
+.registered-team-details li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 10px; color: #42526b; }
+.registered-team-details li small { color: #8995a5; font-size: 8px; }
 .registration-card-status { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .player-card-action .secondary-button { min-height: 35px; font-size: 9px; }
 .compact-empty { min-height: 225px; }
