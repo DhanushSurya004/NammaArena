@@ -12,7 +12,7 @@ const userSchema = new mongoose.Schema({
   googleId: { type: String, unique: true, sparse: true, select: false },
   // A user can use both modes with one account. Every account starts with
   // player capability; organizer capability is added after invite validation.
-  roles: { type: [{ type: String, enum: ['organizer', 'captain'] }], default: ['captain'] },
+  roles: { type: [{ type: String, enum: ['organizer', 'captain', 'admin'] }], default: ['captain'] },
   // Kept temporarily so accounts created before the roles field still load.
   role: { type: String, enum: ['organizer', 'captain'], select: false },
 }, { timestamps: true })

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { z } from 'zod'
-import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { isAdminUser, requireAuth, requireRole } from '../../middleware/auth.js'
 import { Match } from '../../models/Match.js'
 import { MatchEvent } from '../../models/MatchEvent.js'
 import { Entry } from '../../models/Entry.js'
@@ -149,7 +149,7 @@ router.post('/:matchId/score-events', requireAuth, requireRole('organizer'), asy
     if (!result.success) return res.status(400).json({ message: result.error.issues.map((issue) => issue.message).join(' ') })
     const data = result.data
     const match = await Match.findById(req.params.matchId).populate('tournamentId', 'organizerId gameName scoringConfig')
-    if (!match || String(match.tournamentId.organizerId) !== req.user.id) return res.status(404).json({ message: 'Match not found.' })
+    if (!match || (!isAdminUser(req.user) && String(match.tournamentId.organizerId) !== req.user.id)) return res.status(404).json({ message: 'Match not found.' })
     if (match.status === 'completed') return res.status(409).json({ message: 'This match is already complete.' })
 
     const isCricket = match.tournamentId.gameName.toLowerCase().includes('cricket')
@@ -216,7 +216,7 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
     const body = z.object({ winner: z.enum(['entryA', 'entryB', 'draw']) }).strict().safeParse(req.body)
     if (!body.success) return res.status(400).json({ message: 'Choose a winner, loser, or draw.' })
     const match = await Match.findById(req.params.matchId).populate('tournamentId', 'name organizerId format scoringConfig')
-    if (!match || String(match.tournamentId.organizerId) !== req.user.id) return res.status(404).json({ message: 'Match not found.' })
+    if (!match || (!isAdminUser(req.user) && String(match.tournamentId.organizerId) !== req.user.id)) return res.status(404).json({ message: 'Match not found.' })
     if (match.status === 'completed') return res.status(409).json({ message: 'This match is already complete.' })
     if (body.data.winner === 'draw' && match.tournamentId.format === 'knockout') return res.status(400).json({ message: 'Knockout matches need a winner.' })
     if (body.data.winner === 'entryB' && !match.entryBId) return res.status(400).json({ message: 'A bye match already has its winner.' })

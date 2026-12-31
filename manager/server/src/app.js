@@ -6,6 +6,7 @@ import authRoutes from './modules/auth/auth.routes.js'
 import tournamentRoutes from './modules/tournaments/tournament.routes.js'
 import entryRoutes from './modules/entries/entry.routes.js'
 import matchRoutes from './modules/matches/match.routes.js'
+import adminRoutes from './modules/admin/admin.routes.js'
 import { connectDatabase } from './config/db.js'
 
 const app = express()
@@ -38,6 +39,7 @@ app.use('/api/auth', authRoutes)
 app.use('/api/tournaments', tournamentRoutes)
 app.use('/api/entries', entryRoutes)
 app.use('/api/matches', matchRoutes)
+app.use('/api/admin', adminRoutes)
 app.use((req, res) => res.status(404).json({ message: 'API route not found.' }))
 app.use((error, _req, res, _next) => {
   console.error(error)

@@ -922,7 +922,67 @@ function ModeChooser({ user, onChoose }) {
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="mode-card-link mode-card-action" onClick={() => organizerEnabled ? onChoose('organizer') : enableOrganizer()} disabled={busy}>{busy ? 'Enabling organizer mode…' : organizerEnabled ? 'Continue as organizer' : 'Choose organizer mode'} <b>↗</b></button>
         </section>
+        {(user.roles || []).includes('admin') && <button className="mode-card admin-mode-card" onClick={() => onChoose('admin')}>
+          <span className="mode-card-icon">🛡️</span><span className="mode-card-label">ADMIN MODE</span><strong>Manage NammaArena</strong><span className="mode-card-copy">Review platform activity, users, tournaments, and registrations from one dashboard.</span><span className="mode-card-link">Open admin dashboard <b>↗</b></span>
+        </button>}
       </div>
+    </div>
+  </main>
+}
+
+function AdminWorkspace({ user, signOut, onSwitchMode }) {
+  const [overview, setOverview] = useState(null)
+  const [access, setAccess] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteBusy, setInviteBusy] = useState(false)
+  const [inviteMessage, setInviteMessage] = useState('')
+
+  useEffect(() => {
+    Promise.all([apiRequest('/admin/overview'), apiRequest('/admin/access')])
+      .then(([nextOverview, nextAccess]) => { setOverview(nextOverview); setAccess(nextAccess) })
+      .catch((requestError) => setError(requestError.message))
+      .finally(() => setLoading(false))
+  }, [])
+
+  async function inviteAdmin(event) {
+    event.preventDefault()
+    setInviteBusy(true)
+    setInviteMessage('')
+    try {
+      const result = await apiRequest('/admin/access/invite', { method: 'POST', body: JSON.stringify({ email: inviteEmail }) })
+      setInviteMessage(result.message)
+      setInviteEmail('')
+      setAccess(await apiRequest('/admin/access'))
+    } catch (requestError) { setInviteMessage(requestError.message) }
+    finally { setInviteBusy(false) }
+  }
+
+  async function removeAdmin(account) {
+    if (!window.confirm(`Remove admin access from ${account.email}?`)) return
+    try {
+      await apiRequest(`/admin/access/admins/${account.id}`, { method: 'DELETE' })
+      setAccess(await apiRequest('/admin/access'))
+    } catch (requestError) { setInviteMessage(requestError.message) }
+  }
+
+  const stats = overview?.stats || {}
+  return <main className="workspace-page">
+    <header className="workspace-header"><Brand compact to="/dashboard" /><div className="workspace-user"><span className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}<small>Platform admin</small></span><button className="mode-switch-button" onClick={onSwitchMode}>Switch mode</button><button className="signout-button" onClick={signOut}>Sign out</button></div></header>
+    <div className="workspace-content admin-content">
+      <section className="workspace-intro"><div><span className="eyebrow"><span className="eyebrow-dot" /> ADMIN WORKSPACE</span><h1>NammaArena overview</h1><p>Platform activity and recent account and tournament updates.</p></div></section>
+      {error && <p className="form-error workspace-error" role="alert">{error}</p>}
+      <section className="workspace-stats admin-stats"><div><span>REGISTERED USERS</span><strong>{loading ? '—' : stats.users ?? 0}</strong></div><div><span>ORGANIZERS</span><strong>{loading ? '—' : stats.organizers ?? 0}</strong></div><div><span>TOURNAMENTS</span><strong>{loading ? '—' : stats.tournaments ?? 0}</strong></div><div><span>LIVE MATCHES</span><strong>{loading ? '—' : stats.liveMatches ?? 0}</strong></div><div><span>ENTRIES TO REVIEW</span><strong>{loading ? '—' : stats.pendingEntries ?? 0}</strong></div></section>
+      <div className="admin-panels">
+        <section className="admin-panel"><div className="player-section-heading"><div><h2>Recent users</h2><p>Most recently created NammaArena accounts.</p></div></div>{loading ? <p className="no-entries-copy">Loading users…</p> : overview?.recentUsers?.length ? <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>User</th><th>Access</th><th>Email</th></tr></thead><tbody>{overview.recentUsers.map((account) => <tr key={account.id}><td><strong>{account.name}</strong><small>{new Date(account.createdAt).toLocaleDateString()}</small></td><td>{account.roles.includes('admin') ? 'Admin' : account.roles.includes('organizer') ? 'Organizer' : 'Player'}</td><td><span>{account.email}</span>{!account.emailVerified && <small>Unverified</small>}</td></tr>)}</tbody></table></div> : <p className="no-entries-copy">No user accounts yet.</p>}</section>
+        <section className="admin-panel"><div className="player-section-heading"><div><h2>Recent tournaments</h2><p>Latest events across sports and esports.</p></div></div>{loading ? <p className="no-entries-copy">Loading tournaments…</p> : overview?.recentTournaments?.length ? <div className="admin-tournament-list">{overview.recentTournaments.map((tournament) => <article key={tournament.id}><div><strong>{tournament.name}</strong><span>{tournament.gameName} · {tournament.organizer?.name || 'Unknown organizer'}</span></div><span className={`status-tag ${tournament.status}`}>{tournament.status.replace('_', ' ')}</span></article>)}</div> : <p className="no-entries-copy">No tournaments created yet.</p>}</section>
+      </div>
+      <section className="admin-panel admin-access-panel"><div className="player-section-heading"><div><h2>Admin access</h2><p>Invite someone by email. They must sign in with that verified email to activate access.</p></div></div>
+        {access?.canManage && <form className="admin-invite-form" onSubmit={inviteAdmin}><label htmlFor="adminInviteEmail">Email address</label><div><input id="adminInviteEmail" type="email" required maxLength="254" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="person@example.com"/><button className="primary-button" disabled={inviteBusy}>{inviteBusy ? 'Sending…' : 'Invite admin'}</button></div></form>}
+        {inviteMessage && <p className="admin-access-message" role="status">{inviteMessage}</p>}
+        {loading ? <p className="no-entries-copy">Loading admin access…</p> : <div className="admin-access-list">{access?.admins?.map((account) => <article key={account.id}><div><strong>{account.name}{account.primary ? ' · Primary admin' : ''}</strong><span>{account.email}</span></div>{access.canManage && !account.primary && <button className="admin-revoke-button" onClick={() => removeAdmin(account)}>Remove access</button>}</article>)}{access?.pendingInvites?.map((invite) => <article key={invite.email}><div><strong>Invitation pending</strong><span>{invite.email} · expires {new Date(invite.expiresAt).toLocaleDateString()}</span></div></article>)}</div>}
+      </section>
     </div>
   </main>
 }
@@ -932,13 +992,28 @@ function Dashboard() {
   const [session, setSession] = useState(() => getSession())
   const user = session?.user || null
   const allowedRoles = user?.roles || (user?.role ? ['captain', user.role] : ['captain'])
-  const [activeRole, setActiveRole] = useState(() => allowedRoles.includes(session?.activeRole) ? session.activeRole : null)
+  const [activeRole, setActiveRole] = useState(() => allowedRoles.includes('admin') ? 'admin' : allowedRoles.includes(session?.activeRole) ? session.activeRole : null)
 
   useEffect(() => {
     const handleExpiredSession = () => { setSession(null); setActiveRole(null) }
     window.addEventListener('nammaarena:session-expired', handleExpiredSession)
     return () => window.removeEventListener('nammaarena:session-expired', handleExpiredSession)
   }, [])
+
+  useEffect(() => {
+    if (!session?.token) return
+    apiRequest('/auth/me').then(({ user: refreshedUser }) => {
+      setSession((current) => {
+        if (!current) return current
+        const nextSession = { ...current, user: refreshedUser }
+        if (refreshedUser.roles.includes('admin')) nextSession.activeRole = 'admin'
+        else if (nextSession.activeRole && !refreshedUser.roles.includes(nextSession.activeRole)) delete nextSession.activeRole
+        saveSession(nextSession)
+        return nextSession
+      })
+      if (refreshedUser.roles.includes('admin')) setActiveRole('admin')
+    }).catch(() => {})
+  }, [session?.token])
 
   function signOut() {
     clearSession()
@@ -962,6 +1037,7 @@ function Dashboard() {
     setActiveRole(null)
   }
   if (!activeRole || !allowedRoles.includes(activeRole)) return <ModeChooser user={user} onChoose={chooseMode} />
+  if (activeRole === 'admin') return <AdminWorkspace user={user} signOut={signOut} onSwitchMode={switchMode} />
   return activeRole === 'organizer'
     ? <OrganizerWorkspace user={user} signOut={signOut} onSwitchMode={switchMode} />
     : <PlayerWorkspace user={user} signOut={signOut} onSwitchMode={switchMode} />
@@ -970,7 +1046,7 @@ function Dashboard() {
 function PublicMatchPage() {
   const { tournamentId } = useParams()
   const matchSession = getSession()
-  const canScore = matchSession?.activeRole === 'organizer' && (matchSession?.user?.roles || (matchSession?.user?.role ? [matchSession.user.role] : [])).includes('organizer')
+  const canScore = ['organizer', 'admin'].includes(matchSession?.activeRole) && (matchSession?.user?.roles || (matchSession?.user?.role ? [matchSession.user.role] : [])).some((role) => ['organizer', 'admin'].includes(role))
   return <main className="workspace-page"><header className="workspace-header"><Brand compact to="/dashboard" /><Link className="public-signin-link" to={canScore ? '/dashboard' : '/login'}>{canScore ? 'Organizer dashboard' : 'Sign in'}</Link></header><div className="workspace-content"><TournamentMatchesPage tournamentId={tournamentId} canScore={canScore} /></div></main>
 }
 

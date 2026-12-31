@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { z } from 'zod'
-import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { isAdminUser, requireAuth, requireRole } from '../../middleware/auth.js'
 import { Entry } from '../../models/Entry.js'
 import { Tournament } from '../../models/Tournament.js'
 import { emailHtml, sendEmail } from '../../services/email.js'
@@ -102,7 +102,7 @@ router.get('/mine', requireAuth, requireRole('captain'), async (req, res, next) 
 router.get('/tournament/:tournamentId', requireAuth, requireRole('organizer'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.tournamentId)) return res.status(400).json({ message: 'Tournament ID is invalid.' })
-    const ownsTournament = await Tournament.exists({ _id: req.params.tournamentId, organizerId: req.user.id })
+    const ownsTournament = isAdminUser(req.user) || await Tournament.exists({ _id: req.params.tournamentId, organizerId: req.user.id })
     if (!ownsTournament) return res.status(404).json({ message: 'Tournament not found.' })
     const entries = await Entry.find({ tournamentId: req.params.tournamentId })
       .populate('captainId', 'name email')
@@ -137,7 +137,7 @@ router.patch('/:entryId/roster', requireAuth, async (req, res, next) => {
       .populate('tournamentId', 'name gameName category organizerId status participationMode playingTeamSize rosterSize playersPerTeam')
     if (!entry?.tournamentId) return res.status(404).json({ message: 'Registration not found.' })
     const isCaptain = activeRole === 'captain' && String(entry.captainId?._id) === req.user.id
-    const isOrganizer = activeRole === 'organizer' && String(entry.tournamentId.organizerId) === req.user.id
+    const isOrganizer = isAdminUser(req.user) || (activeRole === 'organizer' && String(entry.tournamentId.organizerId) === req.user.id)
     if (!isCaptain && !isOrganizer) return res.status(404).json({ message: 'Registration not found.' })
     if (entry.entryType !== 'team' || entry.status === 'rejected' || entry.tournamentId.status === 'completed') {
       return res.status(409).json({ message: 'This team roster can no longer be edited.' })
@@ -179,7 +179,7 @@ router.patch('/:entryId/review', requireAuth, requireRole('organizer'), async (r
     if (!body.success) return res.status(400).json({ message: 'Review status must be approved or rejected.' })
 
     const entry = await Entry.findById(req.params.entryId).populate('tournamentId', 'organizerId name gameName')
-    if (!entry || String(entry.tournamentId.organizerId) !== req.user.id) {
+    if (!entry || (!isAdminUser(req.user) && String(entry.tournamentId.organizerId) !== req.user.id)) {
       return res.status(404).json({ message: 'Entry not found.' })
     }
     if (entry.status !== 'pending') return res.status(409).json({ message: 'This entry has already been reviewed.' })
@@ -207,7 +207,7 @@ router.post('/:entryId/resend-notification', requireAuth, requireRole('organizer
     const entry = await Entry.findById(req.params.entryId)
       .populate('captainId', 'name email phone whatsappOptIn')
       .populate('tournamentId', 'organizerId name gameName')
-    if (!entry || String(entry.tournamentId?.organizerId) !== req.user.id) {
+    if (!entry || (!isAdminUser(req.user) && String(entry.tournamentId?.organizerId) !== req.user.id)) {
       return res.status(404).json({ message: 'Entry not found.' })
     }
     if (entry.status === 'pending') return res.status(409).json({ message: 'Review this entry before sending its decision notification.' })

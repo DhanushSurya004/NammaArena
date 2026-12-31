@@ -4,7 +4,8 @@ import { createHash, randomInt } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { User } from '../../models/User.js'
-import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { AdminInvite } from '../../models/AdminInvite.js'
+import { isConfiguredAdmin, requireAuth, requireRole } from '../../middleware/auth.js'
 import { emailHtml, sendEmail } from '../../services/email.js'
 import { verifyGoogleCredential } from '../../services/google-token.js'
 
@@ -60,8 +61,20 @@ function createToken(user) {
 }
 
 function publicUser(user) {
-  const roles = [...new Set(['captain', ...(user.roles || []), ...(user.role ? [user.role] : [])])]
+  const roles = [...new Set(['captain', ...(user.roles || []), ...(user.role ? [user.role] : []), ...(isConfiguredAdmin(user.email) ? ['admin', 'organizer'] : [])])]
+  if (roles.includes('admin')) roles.push('organizer')
   return { id: user.id, name: user.name, email: user.email, roles }
+}
+
+async function applyPendingAdminInvite(user) {
+  const invite = await AdminInvite.findOne({ email: user.email, expiresAt: { $gt: new Date() } })
+  if (!invite) return user
+  if (!user.roles?.includes('admin')) {
+    user.roles = [...new Set([...(user.roles || []), 'admin'])]
+    await user.save()
+  }
+  await AdminInvite.deleteOne({ _id: invite._id })
+  return user
 }
 
 router.post('/register', async (req, res, next) => {
@@ -107,6 +120,7 @@ router.post('/login', async (req, res, next) => {
     const passwordMatches = user?.passwordHash && await bcrypt.compare(data.password, user.passwordHash)
     if (!passwordMatches) return res.status(401).json({ message: 'Email or password is incorrect.' })
     if (!user.emailVerified) return res.status(403).json({ message: 'Verify your email before signing in.' })
+    await applyPendingAdminInvite(user)
     return res.json({ token: createToken(user), user: publicUser(user) })
   } catch (error) {
     return next(error)
@@ -147,6 +161,7 @@ router.post('/google', async (req, res, next) => {
         roles: ['captain'],
       })
     }
+    await applyPendingAdminInvite(user)
     return res.json({ token: createToken(user), user: publicUser(user) })
   } catch (error) {
     if (error?.code === 11000) return res.status(409).json({ message: 'An account with this Google email already exists. Sign in with its linked method.' })
@@ -170,6 +185,7 @@ router.post('/verify-email', async (req, res, next) => {
       $unset: { emailVerificationCodeHash: 1, emailVerificationExpiresAt: 1 },
     }, { new: true })
     if (!user) return res.status(400).json({ message: 'That code is invalid or expired. Request a new one and try again.' })
+    await applyPendingAdminInvite(user)
     return res.json({ token: createToken(user), user: publicUser(user) })
   } catch (error) {
     return next(error)

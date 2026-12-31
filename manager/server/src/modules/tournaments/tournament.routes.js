@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { isAdminUser, requireAuth, requireRole } from '../../middleware/auth.js'
 import { Tournament } from '../../models/Tournament.js'
 import { Entry } from '../../models/Entry.js'
 import { Match } from '../../models/Match.js'
@@ -86,7 +86,7 @@ function safeTournament(tournament, includeJoinCode = false) {
 
 router.get('/mine', requireAuth, requireRole('organizer'), async (_req, res, next) => {
   try {
-    const tournaments = await Tournament.find({ organizerId: _req.user.id }).sort({ createdAt: -1 }).limit(100)
+    const tournaments = await Tournament.find(isAdminUser(_req.user) ? {} : { organizerId: _req.user.id }).sort({ createdAt: -1 }).limit(512)
     for (const tournament of tournaments) {
       if (tournament.joinCode) continue
       for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -201,7 +201,7 @@ function safeMatch(match) {
 router.post('/:tournamentId/fixtures/generate', requireAuth, requireRole('organizer'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.tournamentId)) return res.status(400).json({ message: 'Tournament ID is invalid.' })
-    const owned = await Tournament.findOne({ _id: req.params.tournamentId, organizerId: req.user.id })
+    const owned = await Tournament.findOne({ _id: req.params.tournamentId, ...(isAdminUser(req.user) ? {} : { organizerId: req.user.id }) })
     if (!owned) return res.status(404).json({ message: 'Tournament not found.' })
     if (owned.status === 'registration_open') return res.status(409).json({ message: 'Close registration before generating fixtures.' })
 
@@ -211,7 +211,7 @@ router.post('/:tournamentId/fixtures/generate', requireAuth, requireRole('organi
     if (approvedEntries.length < 2) return res.status(400).json({ message: 'At least two approved teams or players are needed.' })
 
     const tournament = await Tournament.findOneAndUpdate(
-      { _id: owned.id, organizerId: req.user.id, status: { $ne: 'registration_open' }, fixturesGenerated: { $ne: true } },
+      { _id: owned.id, ...(isAdminUser(req.user) ? {} : { organizerId: req.user.id }), status: { $ne: 'registration_open' }, fixturesGenerated: { $ne: true } },
       { $set: { fixturesGenerated: true } },
       { new: true },
     )
@@ -420,7 +420,7 @@ router.patch('/:tournamentId/registration-status', requireAuth, requireRole('org
     const body = z.object({ status: z.enum(['draft', 'registration_open']) }).strict().safeParse(req.body)
     if (!body.success) return res.status(400).json({ message: 'Choose draft or registration open.' })
 
-    const tournament = await Tournament.findOne({ _id: req.params.tournamentId, organizerId: req.user.id })
+    const tournament = await Tournament.findOne({ _id: req.params.tournamentId, ...(isAdminUser(req.user) ? {} : { organizerId: req.user.id }) })
     if (!tournament) return res.status(404).json({ message: 'Tournament not found.' })
     if (!['draft', 'registration_open'].includes(tournament.status)) {
       return res.status(409).json({ message: 'Registration cannot be changed after the tournament starts.' })
