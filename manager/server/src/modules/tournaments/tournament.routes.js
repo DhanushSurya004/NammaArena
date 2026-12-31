@@ -4,6 +4,7 @@ import { isAdminUser, requireAuth, requireRole } from '../../middleware/auth.js'
 import { Tournament } from '../../models/Tournament.js'
 import { Entry } from '../../models/Entry.js'
 import { Match } from '../../models/Match.js'
+import { MatchEvent } from '../../models/MatchEvent.js'
 import { User } from '../../models/User.js'
 import { emailHtml, sendEmail } from '../../services/email.js'
 import { sendWhatsAppTemplate } from '../../services/whatsapp.js'
@@ -436,6 +437,26 @@ router.patch('/:tournamentId/registration-status', requireAuth, requireRole('org
     // Keep the organizer's join code in the response so updating registration
     // status cannot replace the dashboard card with one that has no code.
     return res.json({ tournament: safeTournament(tournament, true) })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+router.delete('/:tournamentId', requireAuth, requireRole('organizer'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.tournamentId)) return res.status(400).json({ message: 'Tournament ID is invalid.' })
+    const tournament = await Tournament.findById(req.params.tournamentId).select('organizerId')
+    if (!tournament || (!isAdminUser(req.user) && String(tournament.organizerId) !== req.user.id)) {
+      return res.status(404).json({ message: 'Tournament not found.' })
+    }
+
+    const matchIds = await Match.find({ tournamentId: tournament.id }).distinct('_id')
+    await MatchEvent.deleteMany({ matchId: { $in: matchIds } })
+    await Match.deleteMany({ tournamentId: tournament.id })
+    await Entry.deleteMany({ tournamentId: tournament.id })
+    await Tournament.deleteOne({ _id: tournament.id })
+    req.app.get('io')?.to(`tournament:${tournament.id}`).emit('tournament:deleted', { tournamentId: tournament.id })
+    return res.json({ deleted: true, tournamentId: tournament.id })
   } catch (error) {
     return next(error)
   }

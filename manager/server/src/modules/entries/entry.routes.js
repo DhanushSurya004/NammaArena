@@ -226,4 +226,26 @@ router.post('/:entryId/resend-notification', requireAuth, requireRole('organizer
   }
 })
 
+router.delete('/:entryId', requireAuth, requireRole('organizer'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.entryId)) return res.status(400).json({ message: 'Entry ID is invalid.' })
+    const entry = await Entry.findById(req.params.entryId)
+      .populate('tournamentId', 'organizerId status fixturesGenerated')
+    if (!entry?.tournamentId || (!isAdminUser(req.user) && String(entry.tournamentId.organizerId) !== req.user.id)) {
+      return res.status(404).json({ message: 'Entry not found.' })
+    }
+    if (entry.status !== 'approved') return res.status(409).json({ message: 'Only approved entries can be removed here.' })
+    if (entry.tournamentId.fixturesGenerated || ['in_progress', 'completed'].includes(entry.tournamentId.status)) {
+      return res.status(409).json({ message: 'This entry cannot be removed after fixtures have been generated.' })
+    }
+
+    const removed = await Entry.findOneAndDelete({ _id: entry.id, status: 'approved' })
+    if (!removed) return res.status(409).json({ message: 'This entry was already removed or changed.' })
+    await Tournament.updateOne({ _id: entry.tournamentId.id, reservedEntries: { $gt: 0 } }, { $inc: { reservedEntries: -1 } })
+    return res.json({ removed: true, entryId: entry.id })
+  } catch (error) {
+    return next(error)
+  }
+})
+
 export default router
