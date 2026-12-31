@@ -19,8 +19,18 @@ async function notifyMatchResult({ match, completed, tournament }) {
     const entryB = entries.find((entry) => String(entry._id) === String(match.entryBId))
     const winner = String(completed.winnerEntryId || '') === String(match.entryAId) ? entryA?.name
       : String(completed.winnerEntryId || '') === String(match.entryBId) ? entryB?.name : null
-    const outcome = completed.resultOutcome === 'draw' ? 'The match ended in a draw.' : `Winner: ${winner || 'Match result recorded'}.`
-    const score = `Score: ${JSON.stringify(completed.scoreA || {})} – ${JSON.stringify(completed.scoreB || {})}`
+    const outcome = completed.resultOutcome === 'draw' ? 'The game ended in a tie.' : `Winner: ${winner || 'Match result recorded'}.`
+    const formatScore = (name, values) => {
+      const fields = tournament.scoringConfig?.fields || []
+      const parts = fields.map((field) => `${field.label}: ${values?.[field.key] ?? '—'}`)
+      return `${name}: ${parts.length ? parts.join(', ') : 'Score not recorded'}`
+    }
+    const score = completed.cricketState?.length
+      ? completed.cricketState.map((innings) => {
+        const name = innings.battingSide === 'entryA' ? entryA?.name : entryB?.name
+        return `${name || 'Team'}: ${innings.runs}/${innings.wickets} (${innings.overs} overs)`
+      }).join(' · ')
+      : `${formatScore(entryA?.name || 'Entry A', completed.scoreA)} · ${formatScore(entryB?.name || 'Entry B', completed.scoreB)}`
     const recipients = [...new Set(entries.map((entry) => entry.captainId?.email).filter(Boolean))]
     const subject = `${tournament.name}: match result is available`
     const paragraphs = [
@@ -217,8 +227,11 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
     if (!body.success) return res.status(400).json({ message: 'Choose a winner, loser, or draw.' })
     const match = await Match.findById(req.params.matchId).populate('tournamentId', 'name organizerId format scoringConfig')
     if (!match || (!isAdminUser(req.user) && String(match.tournamentId.organizerId) !== req.user.id)) return res.status(404).json({ message: 'Match not found.' })
-    if (match.status === 'completed') return res.status(409).json({ message: 'This match is already complete.' })
-    if (body.data.winner === 'draw' && match.tournamentId.format === 'knockout') return res.status(400).json({ message: 'Knockout matches need a winner.' })
+    const resolvingKnockoutTie = match.status === 'completed'
+      && match.resultOutcome === 'draw'
+      && match.tournamentId.format === 'knockout'
+      && body.data.winner !== 'draw'
+    if (match.status === 'completed' && !resolvingKnockoutTie) return res.status(409).json({ message: 'This match is already complete.' })
     if (body.data.winner === 'entryB' && !match.entryBId) return res.status(400).json({ message: 'A bye match already has its winner.' })
 
     const winnerEntryId = body.data.winner === 'entryA' ? match.entryAId : body.data.winner === 'entryB' ? match.entryBId : undefined
@@ -226,7 +239,7 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
     const resultPointsA = body.data.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : body.data.winner === 'entryA' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints
     const resultPointsB = body.data.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : body.data.winner === 'entryB' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints
     const completed = await Match.findOneAndUpdate(
-      { _id: match.id, status: { $in: ['scheduled', 'live'] } },
+      { _id: match.id, ...(resolvingKnockoutTie ? { status: 'completed', resultOutcome: 'draw' } : { status: { $in: ['scheduled', 'live'] } }) },
       { $set: { status: 'completed', winnerEntryId, resultOutcome, resultPointsA, resultPointsB } },
       { new: true },
     )
@@ -234,7 +247,8 @@ router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (r
 
     if (match.tournamentId.format === 'knockout') {
       const roundMatches = await Match.find({ tournamentId: match.tournamentId.id, roundNumber: match.roundNumber }).sort({ matchNumber: 1 })
-      if (roundMatches.length && roundMatches.every((roundMatch) => roundMatch.status === 'completed')) {
+      if (roundMatches.length && roundMatches.every((roundMatch) => roundMatch.status === 'completed')
+        && roundMatches.every((roundMatch) => roundMatch.resultOutcome !== 'draw')) {
         const winners = roundMatches.map((roundMatch) => roundMatch.winnerEntryId).filter(Boolean)
         if (winners.length === 1) {
           await Tournament.updateOne({ _id: match.tournamentId.id }, { $set: { status: 'completed' } })
