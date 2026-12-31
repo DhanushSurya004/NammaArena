@@ -653,6 +653,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .finish-match-form .field-label { font-size: 11px; }
 .finish-match-form select { height: 41px; padding-inline: 11px; border-color: #dce4ef; border-radius: 9px; font-size: 11px; }
 .finish-match-form .secondary-button { min-height: 41px; font-size: 10px; }
+.auto-result-form p { margin: 0; color: #667792; font-size: 11px; line-height: 1.5; }
+.auto-result-form .secondary-button { min-width: 142px; }
 .standings-panel, .bracket-panel { padding: 22px; border-color: var(--arena-line); border-radius: 15px; box-shadow: var(--arena-shadow); }
 .standings-table th { color: #687a95; font-size: 9px; }
 .standings-table td { color: #51637f; font-size: 11px; }

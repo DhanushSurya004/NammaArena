@@ -10,6 +10,46 @@ import { emailHtml, sendEmail } from '../../services/email.js'
 
 const router = Router()
 
+function decideScoreOutcome(tournament, match) {
+  const gameName = tournament.gameName.toLowerCase()
+  if (gameName.includes('cricket')) {
+    const entryAScore = match.cricketState?.find((innings) => innings.battingSide === 'entryA')?.runs
+    const entryBScore = match.cricketState?.find((innings) => innings.battingSide === 'entryB')?.runs
+    if (!Number.isFinite(entryAScore) || !Number.isFinite(entryBScore)) {
+      return { error: 'Record an innings score for both sides before completing the match.' }
+    }
+    return { winner: entryAScore === entryBScore ? 'draw' : entryAScore > entryBScore ? 'entryA' : 'entryB' }
+  }
+
+  const fields = (tournament.scoringConfig.fields || []).filter((field) => field.type === 'number')
+  if (!fields.length) return { error: 'Add at least one numeric score field to decide a match result.' }
+  let hasComparableScore = false
+  fields.sort((first, second) => {
+    const rank = (field) => {
+      const key = field.key.toLowerCase()
+      if (key === 'points' || key === 'matchpoints') return 0
+      if (/placement|rank/.test(key)) return 1
+      if (/eliminations|kills/.test(key)) return 2
+      return 3
+    }
+    return rank(first) - rank(second)
+  })
+  for (const field of fields) {
+    const rawScoreA = match.scoreA?.[field.key]
+    const rawScoreB = match.scoreB?.[field.key]
+    if (rawScoreA === undefined || rawScoreA === null || rawScoreA === '' || rawScoreB === undefined || rawScoreB === null || rawScoreB === '') continue
+    const scoreA = Number(rawScoreA)
+    const scoreB = Number(rawScoreB)
+    if (!Number.isFinite(scoreA) || !Number.isFinite(scoreB)) continue
+    hasComparableScore = true
+    if (scoreA === scoreB) continue
+    const lowerWins = /placement|rank/.test(field.key.toLowerCase())
+    return { winner: (lowerWins ? scoreA < scoreB : scoreA > scoreB) ? 'entryA' : 'entryB' }
+  }
+  if (!hasComparableScore) return { error: 'Enter numeric scores for both sides before completing this match.' }
+  return { winner: 'draw' }
+}
+
 async function notifyMatchResult({ match, completed, tournament }) {
   try {
     const entries = await Entry.find({ _id: { $in: [match.entryAId, match.entryBId].filter(Boolean) } })
@@ -22,7 +62,10 @@ async function notifyMatchResult({ match, completed, tournament }) {
     const outcome = completed.resultOutcome === 'draw' ? 'The game ended in a tie.' : `Winner: ${winner || 'Match result recorded'}.`
     const formatScore = (name, values) => {
       const fields = tournament.scoringConfig?.fields || []
-      const parts = fields.map((field) => `${field.label}: ${values?.[field.key] ?? '—'}`)
+      const parts = fields.map((field) => {
+        const isBgmiEliminations = tournament.gameName.toLowerCase().includes('bgmi') && ['kills', 'eliminations'].includes(field.key.toLowerCase())
+        return `${isBgmiEliminations ? 'Eliminations' : field.label}: ${values?.[field.key] ?? '—'}`
+      })
       return `${name}: ${parts.length ? parts.join(', ') : 'Score not recorded'}`
     }
     const score = completed.cricketState?.length
@@ -223,21 +266,26 @@ router.post('/:matchId/score-events', requireAuth, requireRole('organizer'), asy
 router.patch('/:matchId/result', requireAuth, requireRole('organizer'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.matchId)) return res.status(400).json({ message: 'Match ID is invalid.' })
-    const body = z.object({ winner: z.enum(['entryA', 'entryB', 'draw']) }).strict().safeParse(req.body)
-    if (!body.success) return res.status(400).json({ message: 'Choose a winner, loser, or draw.' })
+    const body = z.object({ winner: z.enum(['entryA', 'entryB']).optional() }).strict().safeParse(req.body ?? {})
+    if (!body.success) return res.status(400).json({ message: 'A tie-break winner must be one of the two match sides.' })
     const match = await Match.findById(req.params.matchId).populate('tournamentId', 'name organizerId format scoringConfig')
     if (!match || (!isAdminUser(req.user) && String(match.tournamentId.organizerId) !== req.user.id)) return res.status(404).json({ message: 'Match not found.' })
     const resolvingKnockoutTie = match.status === 'completed'
       && match.resultOutcome === 'draw'
       && match.tournamentId.format === 'knockout'
-      && body.data.winner !== 'draw'
+      && Boolean(body.data.winner)
     if (match.status === 'completed' && !resolvingKnockoutTie) return res.status(409).json({ message: 'This match is already complete.' })
-    if (body.data.winner === 'entryB' && !match.entryBId) return res.status(400).json({ message: 'A bye match already has its winner.' })
+    if (!match.entryBId) return res.status(400).json({ message: 'A bye match already has its winner.' })
+    if (!resolvingKnockoutTie && body.data.winner) return res.status(400).json({ message: 'Match results are calculated automatically from the recorded scores.' })
 
-    const winnerEntryId = body.data.winner === 'entryA' ? match.entryAId : body.data.winner === 'entryB' ? match.entryBId : undefined
-    const resultOutcome = body.data.winner === 'draw' ? 'draw' : 'win'
-    const resultPointsA = body.data.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : body.data.winner === 'entryA' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints
-    const resultPointsB = body.data.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : body.data.winner === 'entryB' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints
+    if (!resolvingKnockoutTie && match.scoreVersion < 1) return res.status(400).json({ message: 'Record both sides’ scores before completing this match.' })
+    const outcome = resolvingKnockoutTie ? { winner: body.data.winner } : decideScoreOutcome(match.tournamentId, match)
+    if (outcome.error) return res.status(400).json({ message: outcome.error })
+    const winnerEntryId = outcome.winner === 'entryA' ? match.entryAId : outcome.winner === 'entryB' ? match.entryBId : undefined
+    const resultOutcome = outcome.winner === 'draw' ? 'draw' : 'win'
+    const isLeague = match.tournamentId.format === 'league'
+    const resultPointsA = isLeague ? outcome.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : outcome.winner === 'entryA' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints : 0
+    const resultPointsB = isLeague ? outcome.winner === 'draw' ? match.tournamentId.scoringConfig.drawPoints : outcome.winner === 'entryB' ? match.tournamentId.scoringConfig.winPoints : match.tournamentId.scoringConfig.lossPoints : 0
     const completed = await Match.findOneAndUpdate(
       { _id: match.id, ...(resolvingKnockoutTie ? { status: 'completed', resultOutcome: 'draw' } : { status: { $in: ['scheduled', 'live'] } }) },
       { $set: { status: 'completed', winnerEntryId, resultOutcome, resultPointsA, resultPointsB } },
