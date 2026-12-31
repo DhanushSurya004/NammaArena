@@ -64,7 +64,7 @@ async function sendReviewNotifications(entry) {
       subject: `${title}: ${entry.tournamentId?.name || 'NammaArena'}`,
       text: paragraph,
       html: emailHtml(title, [paragraph]),
-    }).then(() => ({ channel: 'email', status: 'sent' })).catch((error) => {
+    }).then(() => ({ channel: 'email', status: 'accepted' })).catch((error) => {
       console.error('Entry review email failed:', error.message)
       return { channel: 'email', status: 'failed', message: error.message }
     }))
@@ -77,7 +77,7 @@ async function sendReviewNotifications(entry) {
       to: entry.captainId.phone,
       templateName: process.env.WHATSAPP_APPROVAL_TEMPLATE,
       parameters: [entry.name, entry.tournamentId?.name || 'the tournament', entry.status],
-    }).then((result) => ({ channel: 'whatsapp', status: result?.skipped ? 'skipped' : 'sent' })).catch((error) => {
+    }).then((result) => ({ channel: 'whatsapp', status: result?.skipped ? 'skipped' : 'accepted' })).catch((error) => {
       console.error('Entry review WhatsApp failed:', error.message)
       return { channel: 'whatsapp', status: 'failed', message: error.message }
     }))
@@ -213,7 +213,7 @@ router.post('/:entryId/resend-notification', requireAuth, requireRole('organizer
     if (entry.status === 'pending') return res.status(409).json({ message: 'Review this entry before sending its decision notification.' })
 
     const notifications = await sendReviewNotifications(entry)
-    if (!notifications.some((notification) => notification.status === 'sent')) {
+    if (!notifications.some((notification) => notification.status === 'accepted')) {
       const emailIssue = notifications.find((notification) => notification.channel === 'email' && notification.status === 'failed')
       return res.status(503).json({
         message: emailIssue?.message || 'No notification was sent. The captain needs an email address or an opted-in WhatsApp number with messaging configured.',

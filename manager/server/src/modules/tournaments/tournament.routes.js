@@ -433,7 +433,9 @@ router.patch('/:tournamentId/registration-status', requireAuth, requireRole('org
     }
     tournament.status = body.data.status
     await tournament.save()
-    return res.json({ tournament: safeTournament(tournament) })
+    // Keep the organizer's join code in the response so updating registration
+    // status cannot replace the dashboard card with one that has no code.
+    return res.json({ tournament: safeTournament(tournament, true) })
   } catch (error) {
     return next(error)
   }

@@ -472,7 +472,9 @@ function OrganizerWorkspace({ user, signOut, onSwitchMode }) {
         method: 'PATCH',
         body: JSON.stringify({ status: nextStatus }),
       })
-      setTournaments((current) => current.map((item) => item.id === tournament.id ? result.tournament : item))
+      setTournaments((current) => current.map((item) => item.id === tournament.id
+        ? { ...result.tournament, joinCode: result.tournament.joinCode || item.joinCode }
+        : item))
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -541,8 +543,15 @@ function EntryReview({ tournament, onBack }) {
     setNotice('')
     try {
       const result = await apiRequest(`/entries/${entry.id}/resend-notification`, { method: 'POST' })
-      const sentChannels = (result.notifications || []).filter((item) => item.status === 'sent').map((item) => item.channel)
-      setNotice(`Notification sent by ${sentChannels.join(' and ')} to ${entry.captain?.name || 'the captain'}.`)
+      const acceptedChannels = (result.notifications || []).filter((item) => item.status === 'accepted').map((item) => item.channel)
+      const recipient = entry.captain?.name || 'the captain'
+      if (acceptedChannels.includes('email')) {
+        setNotice(`Gmail accepted the notification for delivery to ${recipient}. Check Inbox, Spam, and Promotions; this does not confirm it reached the inbox.${acceptedChannels.includes('whatsapp') ? ' WhatsApp also accepted the notification.' : ''}`)
+      } else if (acceptedChannels.includes('whatsapp')) {
+        setNotice(`WhatsApp accepted the notification for ${recipient}.`)
+      } else {
+        setError('No notification was accepted for delivery. Please try again or check the recipient contact details.')
+      }
     } catch (requestError) {
       setError(requestError.message)
     } finally {
